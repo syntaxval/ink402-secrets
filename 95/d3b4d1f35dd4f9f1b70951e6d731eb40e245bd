@@ -1,0 +1,91 @@
+README.md
+  s_18af36afbb9b32::t_ba6e4058999525 23,81
+apps/api/package.json
+  s_18af36afbb9b32::t_feb4674a99d4de 21
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_86641eca113577 19,30,39,92-99,166-168,190-191
+apps/api/src/db/schema.ts
+  s_18af36afbb9b32::t_85c85afcecfc0d 7,150-182
+apps/api/src/routes/whisper.ts
+  s_18af36afbb9b32::t_8d621928287997 1-68
+apps/api/src/scripts/deploy-whisper.ts
+  s_18af36afbb9b32::t_fec1e40d715580 1-48
+apps/api/src/scripts/try-whisper.ts
+  s_18af36afbb9b32::t_421e9d270806bb 1-266
+apps/api/src/stellar-testnet.ts
+  s_18af36afbb9b32::t_4f4ceb6246113e 9,442-484
+apps/api/src/whisper.test.ts
+  s_18af36afbb9b32::t_251770ae4bf2cd 1-77
+apps/api/src/whisper.ts
+  s_18af36afbb9b32::t_51630e212cb55b 1-308
+apps/web/package.json
+  s_18af36afbb9b32::t_c630bf73a83a8b 16
+apps/web/src/components/WhisperPage.tsx
+  s_18af36afbb9b32::t_e82a97dd47bd20 1-277
+apps/web/src/main.tsx
+  s_18af36afbb9b32::t_e099cf31a553c5 3,12-15,24-30
+biome.json
+  s_18af36afbb9b32::t_445ec4f909afea 10
+contracts/Cargo.lock
+  s_18af36afbb9b32::t_64c104d0a9a97c 1011-1017
+contracts/Cargo.toml
+  s_18af36afbb9b32::t_62764d2e4fb444 8
+contracts/whisper/Cargo.toml
+  s_18af36afbb9b32::t_d7578bc285d543 2,5-6,9,11-14
+contracts/whisper/src/lib.rs
+  s_18af36afbb9b32::t_8f16985b5645d6 1-14,19,22-50,53-54,57-61,64-117,119-120,122,124,126,128-141,144-165,168-176,180,183-193,195-204,206-244,247-283,285-323,325,327-368,370-413,415-445
+contracts/whisper/src/test.rs
+  s_18af36afbb9b32::t_b4be84035986f1 1-275
+contracts/whisper/test_snapshots/test/gives_the_money_back_only_when_the_time_is_up.1.json
+  s_18af36afbb9b32::t_44bf211c145944 1-1066
+contracts/whisper/test_snapshots/test/never_charges_twice.1.json
+  s_18af36afbb9b32::t_c6ebdefcd452e1 1-992
+contracts/whisper/test_snapshots/test/only_the_tellers_own_voice_can_tell.1.json
+  s_18af36afbb9b32::t_24a6baa850a603 1-1142
+contracts/whisper/test_snapshots/test/passes_a_secret_from_person_to_person.1.json
+  s_18af36afbb9b32::t_d65fde96d902e3 1-1306
+contracts/whisper/test_snapshots/test/refuses_bad_seals.1.json
+  s_18af36afbb9b32::t_95df55b0db2c4e 1-629
+contracts/whisper/test_snapshots/test/refuses_wrong_keys_and_strangers.1.json
+  s_18af36afbb9b32::t_a4ee252f471dc6 1-926
+docs/secrets-v1-spec.md
+  s_18af36afbb9b32::t_74da5cea5ab58f 123
+docs/whisper-lock.md
+  s_18af36afbb9b32::t_7dded43dc5ef9d 3,15-19,21-36,44-47,50-66,68-78,82,87,95-96,102-104,106-109,115-132
+packages/signers/src/index.ts
+  s_18af36afbb9b32::t_fd77dd122feb67 31
+packages/signers/src/webauthn-scval.ts
+  s_18af36afbb9b32::t_4f798f63efabd4 1-56
+packages/whisper/package.json
+  s_18af36afbb9b32::t_b11cdd6ff457e1 1-22
+packages/whisper/src/contract.ts
+  s_18af36afbb9b32::t_3e7714bbc18e41 1-277
+packages/whisper/src/index.ts
+  s_18af36afbb9b32::t_6749b0c92e1cc2 1-3
+packages/whisper/src/lock.test.ts
+  s_18af36afbb9b32::t_7981e2b073294b 1-41
+packages/whisper/src/lock.ts
+  s_18af36afbb9b32::t_6f1dbe5b3d4d04 1-154
+packages/whisper/src/person.ts
+  s_18af36afbb9b32::t_759d54172004d2 1-255
+packages/whisper/tsconfig.json
+  s_18af36afbb9b32::t_3086ac0f6cbfd5 1-8
+pnpm-lock.yaml
+  s_18af36afbb9b32::t_22e80958ca6c7a 42-44,92-94,157-168,819-822,826-829,2609-2612,2615-2616
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "95d3b4d1f35dd4f9f1b70951e6d731eb40e245bd",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
