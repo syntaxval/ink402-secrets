@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { type PaymentRequiredChallenge, X402_HEADERS } from "@ink402/shared";
 import { SessionKeySigner } from "@ink402/signers";
 import { StrKey } from "@stellar/stellar-sdk";
@@ -73,7 +73,7 @@ async function buy(app: App, slug: string, signer: SessionKeySigner) {
   ) as PaymentRequiredChallenge;
   const req = challenge.accepts[0];
   if (!req) throw new Error("Expected a payment requirement");
-  const nonce = `nonce-${slug}-${payer}`;
+  const nonce = `nonce-${randomUUID()}`;
   const signed = await signer.signAuthEntryPayload(
     buildAuthChallengeMessage({ ...req, itemSlug: slug, payer, nonce, expirationLedger: 1 }),
   );
@@ -105,15 +105,18 @@ describe("wallet proof", () => {
       app.request("/api/items/banana-bread", { headers });
 
     // The buyer's public address is not proof, with or without someone else's session.
+    // The answer must match the one for a wallet that never bought anything.
     const strangerCookie = await signIn(app, new SessionKeySigner());
+    const neverBought = await new SessionKeySigner().getAddress();
     for (const cookie of ["", strangerCookie]) {
-      const res = await read({ Cookie: cookie, [X402_HEADERS.payerAddress]: buyerAddress });
-      expect(res.status).toBe(401);
-      const body = await res.text();
-      expect(body).toContain("wallet_proof_required");
-      expect(body).not.toContain("dark kitchen");
+      const [res, control] = await Promise.all(
+        [buyerAddress, neverBought].map((payer) =>
+          read({ Cookie: cookie, [X402_HEADERS.payerAddress]: payer }),
+        ),
+      );
+      expect(res?.status).toBe(402);
+      expect(await res?.text()).toBe(await control?.text());
     }
-    expect((await read({ Cookie: strangerCookie })).status).toBe(402);
 
     const buyerCookie = await signIn(app, buyer);
     const res = await read({ Cookie: buyerCookie, [X402_HEADERS.payerAddress]: buyerAddress });
@@ -128,7 +131,52 @@ describe("wallet proof", () => {
       Cookie: buyerCookie,
       [X402_HEADERS.payerAddress]: buyerAddress,
     });
-    expect(afterLogout.status).toBe(401);
+    expect(afterLogout.status).toBe(402);
+  });
+
+  it("shows what a wallet bought only to that wallet", async () => {
+    const app = createApp({ mode: "simulated" });
+    const demo = (await (await app.request("/api/demo/account", { method: "POST" })).json()) as {
+      address: string;
+      secretKey: string;
+    };
+    const buyer = new SessionKeySigner(demo.secretKey);
+    const sale = await buy(app, "banana-bread", buyer);
+    const boughtCookie = sale.headers.get("set-cookie")?.split(";")[0] ?? "";
+
+    const owned = async (cookie: string) => {
+      const res = await app.request(`/api/catalog?buyer=${demo.address}`, {
+        headers: { Cookie: cookie },
+      });
+      const { items } = (await res.json()) as { items: { slug: string; unlocked: boolean }[] };
+      return items.filter((i) => i.unlocked).map((i) => i.slug);
+    };
+    expect(await owned("")).toEqual([]);
+    expect(await owned(await signIn(app, new SessionKeySigner()))).toEqual([]);
+    expect(await owned(await signIn(app, buyer))).toEqual(["banana-bread"]);
+    // Paying proved the wallet, so no second signature is needed.
+    expect(await owned(boughtCookie)).toEqual(["banana-bread"]);
+
+    const wallet = await (await app.request(`/api/demo/account/${demo.address}`)).text();
+    expect(wallet).not.toContain("banana-bread");
+  });
+
+  it("gives a returning buyer their copy instead of charging twice", async () => {
+    const app = createApp({ mode: "simulated" });
+    const demo = (await (await app.request("/api/demo/account", { method: "POST" })).json()) as {
+      address: string;
+      secretKey: string;
+    };
+    const buyer = new SessionKeySigner(demo.secretKey);
+    await buy(app, "banana-bread", buyer);
+    const second = await buy(app, "banana-bread", buyer);
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject({
+      reusedEntitlement: true,
+      content: expect.stringContaining("dark kitchen"),
+    });
+    const wallet = await (await app.request(`/api/demo/account/${demo.address}`)).json();
+    expect(wallet).toMatchObject({ balanceUsdc: "4.90" });
   });
 
   it("rejects a sign-in signed by another wallet, and a reused challenge", async () => {

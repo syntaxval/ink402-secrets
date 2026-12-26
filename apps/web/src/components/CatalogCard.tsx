@@ -19,8 +19,6 @@ import { UnlockCardProgress } from "./DelightProgress.js";
 export interface CatalogCardProps {
   item: CatalogItemPreview;
   unlocked?: UnlockResult;
-  /** Owned, but the wallet must sign in before the secret can be shown */
-  needsSignature: boolean;
   devMode: boolean;
   tipValue?: string;
   onTipChange: (slug: string, value: string) => void;
@@ -34,7 +32,6 @@ export interface CatalogCardProps {
 export function CatalogCard({
   item,
   unlocked,
-  needsSignature,
   devMode,
   tipValue,
   onTipChange,
@@ -47,7 +44,7 @@ export function CatalogCard({
   const [tipOpen, setTipOpen] = useState<boolean | undefined>(undefined);
   const [receiptOpen, setReceiptOpen] = useState(false);
 
-  const isAutoLoadingOwned = Boolean(item.unlocked) && !unlocked && !needsSignature;
+  const isAutoLoadingOwned = Boolean(item.unlocked) && !unlocked;
   const livePriceUsdc = item.currentPriceUsdc;
 
   const isOwned = Boolean(item.unlocked || unlocked);

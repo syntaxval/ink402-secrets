@@ -45,6 +45,7 @@ import {
   type AgentBudgetPolicy,
   activateLedgerTestnetUsdc,
   approveAgentBudgetWithLedger,
+  ensureSignedIn,
   fetchAgentBudget,
   fetchCatalog,
   fetchDemoBalance,
@@ -197,8 +198,6 @@ export function App() {
     initialWalletState.entitlements,
   );
   const [unlockedMap, setUnlockedMap] = useState<Record<string, UnlockResult>>({});
-  // Owned secrets this browser can't show until the wallet signs in
-  const [needsSignature, setNeedsSignature] = useState<Record<string, boolean>>({});
   const [unlockingSlug, setUnlockingSlug] = useState<string | null>(null);
   const [unlockStage, setUnlockStage] = useState<UnlockStage | null>(null);
   const [safeCreationStage, setSafeCreationStage] = useState<SafeCreationStage | null>(null);
@@ -322,8 +321,16 @@ export function App() {
 
   const liveBalanceUsdc = walletBalanceQuery.data ?? null;
 
+  const profileQuery = useQuery({
+    queryKey: ["my-profile", activeAddress],
+    queryFn: () => fetchMyProfile(activeAddress ?? undefined),
+    staleTime: 15_000,
+  });
+  const signedIn = Boolean(activeAddress) && profileQuery.data?.authenticated === true;
+
+  // Purchases only show for a signed-in wallet, so reload when that changes
   const catalogQuery = useQuery({
-    queryKey: ["catalog", activeAddress],
+    queryKey: ["catalog", activeAddress, signedIn],
     queryFn: () => fetchCatalog(activeAddress ?? undefined),
     placeholderData: keepPreviousData,
   });
@@ -334,19 +341,10 @@ export function App() {
     staleTime: 30_000,
   });
 
-  const profileQuery = useQuery({
-    queryKey: ["my-profile", activeAddress],
-    queryFn: () => fetchMyProfile(activeAddress ?? undefined),
-    staleTime: 15_000,
-  });
-
-  const signedIn = Boolean(activeAddress) && profileQuery.data?.authenticated === true;
-
   // Reset in-memory unlocked content whenever the active wallet changes
   useEffect(() => {
     void activeAddress;
     setUnlockedMap({});
-    setNeedsSignature({});
   }, [activeAddress]);
 
   // Auto-load owned items for the currently active wallet (zero clicks!)
@@ -354,7 +352,7 @@ export function App() {
     if (!catalogQuery.data || !activeAddress) return;
     let cancelled = false;
     for (const item of catalogQuery.data) {
-      if (!item.unlocked || unlockedMap[item.slug] || needsSignature[item.slug]) continue;
+      if (!item.unlocked || unlockedMap[item.slug]) continue;
       const headers: Record<string, string> = {
         "X-Payer-Address": activeAddress,
       };
@@ -365,12 +363,7 @@ export function App() {
 
       void fetch(`/api/items/${encodeURIComponent(item.slug)}`, { headers })
         .then(async (res) => {
-          if (cancelled) return;
-          if (res.status === 401) {
-            setNeedsSignature((prev) => ({ ...prev, [item.slug]: true }));
-            return;
-          }
-          if (!res.ok) return;
+          if (!res.ok || cancelled) return;
           const data = (await res.json()) as UnlockResult;
           setUnlockedMap((prev) => (prev[item.slug] ? prev : { ...prev, [item.slug]: data }));
         })
@@ -381,12 +374,18 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [catalogQuery.data, activeAddress, entitlements, unlockedMap, needsSignature]);
+  }, [catalogQuery.data, activeAddress, entitlements, unlockedMap]);
 
-  // Signing in unlocks every owned secret, so try them all again
-  useEffect(() => {
-    if (signedIn) setNeedsSignature({});
-  }, [signedIn]);
+  const signInMutation = useMutation({
+    mutationFn: async () => {
+      if (signer) await ensureSignedIn(signer);
+    },
+    onSuccess: () => {
+      setErrorBanner(null);
+      void queryClient.invalidateQueries({ queryKey: ["my-profile"] });
+    },
+    onError: (err) => setErrorBanner(err.message),
+  });
 
   const connectLedgerMutation = useMutation({
     mutationFn: async () => {
@@ -536,7 +535,7 @@ export function App() {
           slug: item.slug,
           signer,
           signerMode: activeSignerMode,
-          existingEntitlementToken: item.unlocked ? entitlements[item.slug] : undefined,
+          existingEntitlementToken: entitlements[item.slug],
           tipUsdc: selectedTip,
           onStage: (stage) => setUnlockStage(stage),
           onTrace: (entry) => setTraces((prev) => [entry, ...prev]),
@@ -569,6 +568,9 @@ export function App() {
         queryClient.setQueryData(["wallet-balance", balanceMode, balanceAddress], latestBalance);
       }
       setUnlockedMap((prev) => ({ ...prev, [slug]: result }));
+      if (result.reusedEntitlement) {
+        pushToast("You already bought this one. Nothing was charged.");
+      }
       if (result.entitlementToken) {
         setEntitlements((prev) => {
           const next = { ...prev, [slug]: result.entitlementToken as string };
@@ -857,15 +859,31 @@ export function App() {
                   <Search className="h-6 w-6 text-slate-500" />
                   <div className="space-y-1">
                     <p className="text-sm font-semibold text-slate-200">
-                      {categoryFilter === "owned" ? "Your library is empty" : "No matching secrets"}
+                      {categoryFilter !== "owned"
+                        ? "No matching secrets"
+                        : signedIn
+                          ? "Your library is empty"
+                          : "Your library is private"}
                     </p>
                     <p className="text-xs text-slate-400">
                       {categoryFilter === "owned"
-                        ? "Secrets you buy appear here, on all your paired devices."
+                        ? signedIn
+                          ? "Secrets you buy appear here, on all your paired devices."
+                          : "Sign once with your wallet to see what you bought. It's free."
                         : "Try clearing your search."}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 pt-1">
+                    {categoryFilter === "owned" && signer && !signedIn && (
+                      <button
+                        type="button"
+                        onClick={() => signInMutation.mutate()}
+                        disabled={signInMutation.isPending}
+                        className="cursor-pointer rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60"
+                      >
+                        Sign in
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -895,7 +913,6 @@ export function App() {
                       key={item.id}
                       item={item}
                       unlocked={unlockedMap[item.slug]}
-                      needsSignature={Boolean(needsSignature[item.slug])}
                       devMode={devMode}
                       tipValue={tipBySlug[item.slug]}
                       onTipChange={(slug, val) =>

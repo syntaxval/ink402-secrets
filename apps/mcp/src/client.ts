@@ -78,15 +78,16 @@ export class Ink402AgentClient {
     if (query?.trim()) {
       url.searchParams.set("q", query.trim());
     }
-    if (this.signer) {
-      url.searchParams.set("buyer", await this.signer.getAddress());
-    }
     const res = await this.fetchImpl(url.toString());
     if (!res.ok) {
       throw new Error(`Catalog search failed (${res.status})`);
     }
     const data = (await res.json()) as { items: CatalogItemPreview[] };
-    return data.items;
+    // The server doesn't say what a wallet bought, so mark what this session bought.
+    return data.items.map((item) => ({
+      ...item,
+      unlocked: this.entitlements.has(item.slug),
+    }));
   }
 
   async previewItem(slug: string): Promise<CatalogItemPreview> {

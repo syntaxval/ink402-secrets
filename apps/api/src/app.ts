@@ -11,18 +11,18 @@ import {
   X402_HEADERS,
 } from "@ink402/shared";
 import { SessionKeySigner } from "@ink402/signers";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { DEMO_CATALOG, type SeededCatalogItem } from "./catalog.js";
 import { resolveRequestRpId } from "./lib/rp-id.js";
-import { readSession } from "./lib/session.js";
+import { issueSession, readSession } from "./lib/session.js";
 import { createAccountsRouter } from "./routes/accounts.js";
 import { createForensicsRouter } from "./routes/forensics.js";
 import { createLedgerRouter } from "./routes/ledger.js";
 import { createPairingRouter } from "./routes/pairing.js";
 import { createPasskeyRouter } from "./routes/passkey.js";
 import { createStudioRouter } from "./routes/studio.js";
-import { StellarTestnetRelayer } from "./stellar-testnet.js";
+import { AlreadyBoughtError, StellarTestnetRelayer } from "./stellar-testnet.js";
 import { type Ink402Store, MemoryStore, PostgresStore } from "./store.js";
 import {
   type AutographRecord,
@@ -30,6 +30,7 @@ import {
   createEntitlementToken,
   type DemoWalletState,
   decodeHeaderJson,
+  type EntitlementRecord,
   encodeHeaderJson,
   stampContentWithAutograph,
   verifyEntitlementToken,
@@ -190,7 +191,6 @@ export function createApp(options: CreateAppOptions = {}) {
   app.get("/api/demo/account/:address", async (c) => {
     await ensureSeeded();
     const address = c.req.param("address");
-    const unlockedSlugs = await store.listUnlockedSlugs(address);
 
     if (mode === "live" && relayer) {
       try {
@@ -198,7 +198,6 @@ export function createApp(options: CreateAppOptions = {}) {
         return c.json({
           address,
           balanceUsdc,
-          unlockedSlugs,
           network: STELLAR_NETWORKS.testnet,
         });
       } catch {
@@ -224,7 +223,6 @@ export function createApp(options: CreateAppOptions = {}) {
     return c.json({
       address: wallet.address,
       balanceUsdc: atomicUnitsToUsdc(wallet.balanceAtomic),
-      unlockedSlugs,
       network: STELLAR_NETWORKS.testnet,
     });
   });
@@ -258,9 +256,13 @@ export function createApp(options: CreateAppOptions = {}) {
 
   app.get("/api/catalog", async (c) => {
     await ensureSeeded();
+    // What a wallet bought is private, so `buyer` only works with that wallet's own session.
     const buyer = c.req.query("buyer");
+    const sessionWallet = (await readSession(c, store))?.walletAddress;
+    const provenBuyer = !buyer || buyer === sessionWallet ? sessionWallet : undefined;
+    c.header("Cache-Control", "private, no-store");
     const q = c.req.query("q")?.trim().toLowerCase();
-    const unlockedSet = new Set(buyer ? await store.listUnlockedSlugs(buyer) : []);
+    const unlockedSet = new Set(provenBuyer ? await store.listUnlockedSlugs(provenBuyer) : []);
     // Include archived items ONLY for buyers who already own a lifetime license to them
     const [rawItems, attestedProfiles] = await Promise.all([
       store.listItems({ includeArchived: unlockedSet.size > 0 }),
@@ -424,6 +426,52 @@ export function createApp(options: CreateAppOptions = {}) {
     });
   });
 
+  /** Only call this for a buyer who has proven control of the wallet. */
+  async function sendOwnedCopy(
+    c: Context,
+    item: SeededCatalogItem,
+    record: EntitlementRecord,
+    entitlementToken?: string,
+  ) {
+    const { stampedContent } = stampContentWithAutograph(
+      item,
+      record.buyerAddress,
+      record.txHash,
+      record.autographId,
+    );
+    return c.json({
+      item: {
+        slug: item.slug,
+        title: item.title,
+        kind: item.kind,
+        mimeType: item.mimeType,
+        accessMode: item.accessMode,
+      },
+      content: stampedContent,
+      reusedEntitlement: true,
+      autograph: await store.getAutograph(record.autographId),
+      entitlementToken,
+    });
+  }
+
+  /** The buyer signed a payment for something they own. Give them the copy and take no money. */
+  async function sendCopyInsteadOfCharging(c: Context, item: SeededCatalogItem, payer: string) {
+    const record = await store.getEntitlement(item.slug, payer);
+    if (!record) throw new Error("Purchase record disappeared");
+    await startBuyerSession(c, payer);
+    const entitlementToken = createEntitlementToken(item.slug, payer);
+    c.header(X402_HEADERS.entitlementToken, entitlementToken);
+    c.header("Cache-Control", "private, no-store");
+    return sendOwnedCopy(c, item, record, entitlementToken);
+  }
+
+  /** A verified payment proves the wallet, so buyers see their library without signing again. */
+  async function startBuyerSession(c: Context, payer: string) {
+    // Simulated passkey payments carry no real signature, so they prove nothing.
+    if (mode === "simulated" && payer.startsWith("C")) return;
+    await issueSession(c, store, payer, null);
+  }
+
   app.get("/api/items/:slug", async (c) => {
     await ensureSeeded();
     const item = await store.getItemBySlug(c.req.param("slug"));
@@ -453,36 +501,10 @@ export function createApp(options: CreateAppOptions = {}) {
         if (c.req.header("if-none-match") === etag) {
           return c.body(null, 304);
         }
-        const { stampedContent } = stampContentWithAutograph(
-          item,
-          record.buyerAddress,
-          record.txHash,
-          record.autographId,
-        );
-        return c.json({
-          item: {
-            slug: item.slug,
-            title: item.title,
-            kind: item.kind,
-            mimeType: item.mimeType,
-            accessMode: item.accessMode,
-          },
-          content: stampedContent,
-          reusedEntitlement: true,
-          autograph: await store.getAutograph(record.autographId),
-        });
+        return sendOwnedCopy(c, item, record);
       }
-
-      // Asking for proof instead of payment keeps an existing buyer from paying twice.
-      if (payerHeader && (await store.getEntitlement(item.slug, payerHeader))) {
-        return c.json(
-          {
-            error: "This wallet already bought this secret. Sign with it to read it again.",
-            code: "wallet_proof_required",
-          },
-          401,
-        );
-      }
+      // Unproven buyers get the same 402 as everyone else, so the answer reveals nothing.
+      // If they sign a payment, they get their copy and aren't charged again.
     }
 
     // Block brand-new unpaid purchases on unpublished/archived drops while keeping existing buyers' access above
@@ -633,6 +655,7 @@ export function createApp(options: CreateAppOptions = {}) {
           );
         }
       } catch (err) {
+        if (err instanceof AlreadyBoughtError) return sendCopyInsteadOfCharging(c, item, err.payer);
         const msg = err instanceof Error ? err.message : "Stellar Testnet settlement failed";
         return c.json({ error: msg }, 402);
       }
@@ -690,6 +713,7 @@ export function createApp(options: CreateAppOptions = {}) {
       let entitlementToken: string | undefined;
       if (item.accessMode === "unlock_once") {
         entitlementToken = createEntitlementToken(item.slug, settled.payer);
+        await startBuyerSession(c, settled.payer);
         c.header(X402_HEADERS.entitlementToken, entitlementToken);
       }
 
@@ -717,10 +741,14 @@ export function createApp(options: CreateAppOptions = {}) {
       item,
       usedNonces: simUsedNonces,
       demoWallets: simDemoWallets,
+      isAlreadyBought: async (payer) => (await store.getEntitlement(item.slug, payer)) !== null,
     });
 
     if (!result.ok) {
       return c.json({ error: result.error }, result.status);
+    }
+    if ("alreadyBoughtBy" in result) {
+      return sendCopyInsteadOfCharging(c, item, result.alreadyBoughtBy);
     }
 
     const simSettleMs = Math.max(
@@ -746,6 +774,7 @@ export function createApp(options: CreateAppOptions = {}) {
         grantedAtIso: result.receipt.settledAtIso,
       });
       entitlementToken = createEntitlementToken(item.slug, result.receipt.payer);
+      await startBuyerSession(c, result.receipt.payer);
       c.header(X402_HEADERS.entitlementToken, entitlementToken);
     }
 

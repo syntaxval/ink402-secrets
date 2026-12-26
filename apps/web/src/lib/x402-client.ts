@@ -972,16 +972,9 @@ export async function unlockItemWithX402(params: {
     initialHeaders[X402_HEADERS.signerKind] = signerMode;
   }
 
-  const requestItem = () =>
-    fetch(`/api/items/${encodeURIComponent(slug)}`, { headers: initialHeaders });
-  let firstRes = await requestItem();
-
-  // This wallet already bought the secret, so sign in and read it again for free.
-  if (firstRes.status === 401) {
-    onStage?.("biometric");
-    await ensureSignedIn(signer);
-    firstRes = await requestItem();
-  }
+  const firstRes = await fetch(`/api/items/${encodeURIComponent(slug)}`, {
+    headers: initialHeaders,
+  });
 
   if (firstRes.status === 200) {
     const data = (await firstRes.json()) as UnlockResult;
@@ -1174,6 +1167,16 @@ export async function unlockItemWithX402(params: {
   }
 
   const result = (await secondRes.json()) as UnlockResult;
+  if (result.reusedEntitlement) {
+    onTrace({
+      id: crypto.randomUUID(),
+      timestamp: now(),
+      step: `GET /api/items/${slug} (+ PAYMENT-SIGNATURE)`,
+      status: 200,
+      summary: "This wallet already bought this secret. The payment was not submitted.",
+    });
+    return result;
+  }
 
   const secs = result.receipt ? (result.receipt.settlementMs / 1000).toFixed(1) : "0.0";
   const settledSplit = result.receipt?.split

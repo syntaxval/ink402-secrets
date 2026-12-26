@@ -235,6 +235,13 @@ interface InitializedRelayer {
   passkeyWasmHash: string | null;
 }
 
+/** The payer proved their wallet but already owns the secret, so nothing was submitted or charged. */
+export class AlreadyBoughtError extends Error {
+  constructor(readonly payer: string) {
+    super("This wallet already bought this secret");
+  }
+}
+
 /**
  * Self-contained Stellar Testnet Relayer & Facilitator backed by Ink402Store (PostgreSQL):
  * - Persists Relayer/USDC-Issuer, Creator payout accounts, and a 500 USDC Demo Buyer wallet
@@ -1330,6 +1337,10 @@ export class StellarTestnetRelayer {
 
     // prepareTransaction simulates the full PasskeyAccount.__check_auth + secp256r1_verify!
     const preparedTx = await this.sorobanRpc.prepareTransaction(rawTx);
+    // The simulation passed, so the passkey signature is real and its nonce is unused.
+    if (await this.store.getEntitlement(params.creatorSlug, params.smartAccountAddress)) {
+      throw new AlreadyBoughtError(params.smartAccountAddress);
+    }
     preparedTx.sign(init.relayerKeypair);
 
     const submitted = await this.submitSorobanTx(preparedTx);
@@ -1809,6 +1820,22 @@ export class StellarTestnetRelayer {
     };
   }
 
+  /**
+   * Call this only once the payer's signature is verified, right before submitting.
+   * Signed transactions are public after they settle, so an old one must not count as proof:
+   * it has to be the wallet's next transaction and still be in time.
+   */
+  private async stopIfAlreadyBought(slug: string, tx: Transaction): Promise<void> {
+    if (!(await this.store.getEntitlement(slug, tx.source))) return;
+    const account = await this.horizon.loadAccount(tx.source);
+    const isNext = BigInt(tx.sequence) === BigInt(account.sequenceNumber()) + 1n;
+    const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
+    if (!isNext || maxTime * 1000 <= Date.now()) {
+      throw new Error("This payment was already used or has expired");
+    }
+    throw new AlreadyBoughtError(tx.source);
+  }
+
   private async submitFeeBumpViaSorobanRpc(
     feeBumpTx: ReturnType<typeof TransactionBuilder.buildFeeBumpTransaction>,
   ): Promise<{ txHash: string; ledger: number }> {
@@ -1886,6 +1913,7 @@ export class StellarTestnetRelayer {
           throw new Error("Tip amount cannot be negative");
         }
 
+        await this.stopIfAlreadyBought(params.creatorSlug, parsed);
         const outerFee = (BigInt(parsed.fee) + 200_000n).toString();
         const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
           relayerKeypair,
@@ -1971,6 +1999,7 @@ export class StellarTestnetRelayer {
         throw new Error("Tip amount cannot be negative");
       }
 
+      await this.stopIfAlreadyBought(params.creatorSlug, parsed);
       const outerFee = (BigInt(parsed.fee) + 200_000n).toString();
       const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
         relayerKeypair,
@@ -2047,6 +2076,7 @@ export class StellarTestnetRelayer {
     }
     const tipPaidAtomic = totalPaidAtomic - expectedBaseAtomic;
 
+    await this.stopIfAlreadyBought(params.creatorSlug, parsed);
     const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
       relayerKeypair,
       "200000",

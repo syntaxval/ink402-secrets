@@ -169,8 +169,10 @@ export async function verifyPaymentHeaderAndSettle(params: {
   item: SeededCatalogItem;
   usedNonces: Set<string>;
   demoWallets: Map<string, DemoWalletState>;
+  isAlreadyBought: (payer: string) => Promise<boolean>;
 }): Promise<
   | { ok: true; receipt: PaymentReceipt; stampedContent: string; autograph: AutographRecord }
+  | { ok: true; alreadyBoughtBy: string }
   | { ok: false; status: 400 | 402 | 409; error: string }
 > {
   const startedAt = Date.now();
@@ -235,6 +237,11 @@ export async function verifyPaymentHeaderAndSettle(params: {
     }
   }
 
+  params.usedNonces.add(sigPayload.nonce);
+  if (await params.isAlreadyBought(sigPayload.payer)) {
+    return { ok: true, alreadyBoughtBy: sigPayload.payer };
+  }
+
   // If paying from a provisioned Demo Sandbox wallet, enforce & deduct balance
   const demoWallet = params.demoWallets.get(sigPayload.payer);
   const costAtomic = BigInt(amountAtomic);
@@ -244,8 +251,6 @@ export async function verifyPaymentHeaderAndSettle(params: {
     }
     demoWallet.balanceAtomic -= costAtomic;
   }
-
-  params.usedNonces.add(sigPayload.nonce);
 
   const txHash = createHash("sha256")
     .update(`${sigPayload.authEntryHash}:${sigPayload.nonce}:${Date.now()}`)
