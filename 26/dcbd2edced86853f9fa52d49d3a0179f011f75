@@ -1,0 +1,19 @@
+docs/secrets-v1-spec.md
+  s_18af36afbb9b32::t_9704b3beca9092 57-61,84-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "26dcbd2edced86853f9fa52d49d3a0179f011f75",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
