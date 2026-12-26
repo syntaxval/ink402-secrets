@@ -1,0 +1,33 @@
+apps/api/src/app.test.ts
+  s_18af36afbb9b32::t_7ac20959fb4c15 1,76,108,110,112-118,134-179
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_1d50aaaa3ac22b 14,18,25,33,259,261-263,265,429-474,504,506-507,658,716,744,750-752,777
+apps/api/src/stellar-testnet.ts
+  s_18af36afbb9b32::t_7290c54645f9d5 238-244,1340-1343,1823-1838,1916,2002,2079
+apps/api/src/x402.ts
+  s_18af36afbb9b32::t_c20436a66a6370 172,175,240-244
+apps/mcp/src/client.ts
+  s_18af36afbb9b32::t_8421f917e5965a 86-90
+apps/web/src/App.tsx
+  s_18af36afbb9b32::t_f059141eec2c3c 48,324-331,333,355,366,377,379-388,538,571-573,862-866,870-872,877-886
+apps/web/src/components/CatalogCard.tsx
+  s_18af36afbb9b32::t_67868d763df6bb 47
+apps/web/src/lib/x402-client.ts
+  s_18af36afbb9b32::t_21d3e3302e7a92 975-977,1170-1179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a2da831e1a29865f2964a752cd7a5421b8e7f66e",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
