@@ -1,5 +1,6 @@
 import { calculateCurrentPriceUsdc, type PricingRule } from "@ink402/shared";
 import { Hono } from "hono";
+import { readSession } from "../lib/session.js";
 import type { Ink402Store } from "../store.js";
 
 export function createStudioRouter(deps: {
@@ -10,15 +11,20 @@ export function createStudioRouter(deps: {
   const router = new Hono();
 
   /**
-   * Creator Studio: List all items (including archived) with private Postgres sales analytics.
+   * Creator Studio: List the signed-in author's items (including archived) with private Postgres sales analytics.
    */
   router.get("/studio/items", async (c) => {
     await ensureSeeded();
+    const session = await readSession(c, store);
+    if (!session) {
+      return c.json({ error: "Sign in with your wallet to see your secrets" }, 401);
+    }
     const [allItems, stats] = await Promise.all([
       store.listItems({ includeArchived: true }),
       store.getItemSalesStats(),
     ]);
-    const studioItems = allItems.map((item) => {
+    const ownItems = allItems.filter((item) => item.creatorAddress === session.walletAddress);
+    const studioItems = ownItems.map((item) => {
       const s = stats[item.slug] ?? {
         salesCount: 0,
         totalRevenueUsdc: "0.00",
@@ -52,10 +58,17 @@ export function createStudioRouter(deps: {
    */
   router.patch("/items/:slug", async (c) => {
     await ensureSeeded();
+    const session = await readSession(c, store);
+    if (!session) {
+      return c.json({ error: "Sign in with your wallet to edit a secret" }, 401);
+    }
     const slug = c.req.param("slug");
     const existing = await store.getItemBySlug(slug);
     if (!existing) {
       return c.json({ error: "Item not found" }, 404);
+    }
+    if (existing.creatorAddress !== session.walletAddress) {
+      return c.json({ error: "Only the author can edit this secret" }, 403);
     }
     const body = (await c.req.json().catch(() => null)) as {
       title?: unknown;

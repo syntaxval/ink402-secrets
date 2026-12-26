@@ -197,6 +197,8 @@ export function App() {
     initialWalletState.entitlements,
   );
   const [unlockedMap, setUnlockedMap] = useState<Record<string, UnlockResult>>({});
+  // Owned secrets this browser can't show until the wallet signs in
+  const [needsSignature, setNeedsSignature] = useState<Record<string, boolean>>({});
   const [unlockingSlug, setUnlockingSlug] = useState<string | null>(null);
   const [unlockStage, setUnlockStage] = useState<UnlockStage | null>(null);
   const [safeCreationStage, setSafeCreationStage] = useState<SafeCreationStage | null>(null);
@@ -338,10 +340,13 @@ export function App() {
     staleTime: 15_000,
   });
 
+  const signedIn = Boolean(activeAddress) && profileQuery.data?.authenticated === true;
+
   // Reset in-memory unlocked content whenever the active wallet changes
   useEffect(() => {
     void activeAddress;
     setUnlockedMap({});
+    setNeedsSignature({});
   }, [activeAddress]);
 
   // Auto-load owned items for the currently active wallet (zero clicks!)
@@ -349,7 +354,7 @@ export function App() {
     if (!catalogQuery.data || !activeAddress) return;
     let cancelled = false;
     for (const item of catalogQuery.data) {
-      if (!item.unlocked || unlockedMap[item.slug] || item.accessMode !== "unlock_once") continue;
+      if (!item.unlocked || unlockedMap[item.slug] || needsSignature[item.slug]) continue;
       const headers: Record<string, string> = {
         "X-Payer-Address": activeAddress,
       };
@@ -360,7 +365,12 @@ export function App() {
 
       void fetch(`/api/items/${encodeURIComponent(item.slug)}`, { headers })
         .then(async (res) => {
-          if (!res.ok || cancelled) return;
+          if (cancelled) return;
+          if (res.status === 401) {
+            setNeedsSignature((prev) => ({ ...prev, [item.slug]: true }));
+            return;
+          }
+          if (!res.ok) return;
           const data = (await res.json()) as UnlockResult;
           setUnlockedMap((prev) => (prev[item.slug] ? prev : { ...prev, [item.slug]: data }));
         })
@@ -371,7 +381,12 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [catalogQuery.data, activeAddress, entitlements, unlockedMap]);
+  }, [catalogQuery.data, activeAddress, entitlements, unlockedMap, needsSignature]);
+
+  // Signing in unlocks every owned secret, so try them all again
+  useEffect(() => {
+    if (signedIn) setNeedsSignature({});
+  }, [signedIn]);
 
   const connectLedgerMutation = useMutation({
     mutationFn: async () => {
@@ -522,7 +537,6 @@ export function App() {
           signer,
           signerMode: activeSignerMode,
           existingEntitlementToken: item.unlocked ? entitlements[item.slug] : undefined,
-          knownOwned: item.unlocked,
           tipUsdc: selectedTip,
           onStage: (stage) => setUnlockStage(stage),
           onTrace: (entry) => setTraces((prev) => [entry, ...prev]),
@@ -564,6 +578,7 @@ export function App() {
       }
       void queryClient.invalidateQueries({ queryKey: ["catalog"] });
       void queryClient.invalidateQueries({ queryKey: ["studio-items"] });
+      void queryClient.invalidateQueries({ queryKey: ["my-profile"] });
       void queryClient.invalidateQueries({ queryKey: ["splitter-status"] });
     },
     onError: (err) => setErrorBanner(err.message),
@@ -777,6 +792,8 @@ export function App() {
             section={studioSection}
             onSectionChange={setStudioSection}
             activeAddress={activeAddress}
+            signer={signer}
+            signedIn={signedIn}
             verifiedHandle={profileQuery.data?.profile?.handle ?? null}
             verifiedDisplayName={profileQuery.data?.profile?.displayName ?? null}
             onPublished={(trace) => {
@@ -878,6 +895,7 @@ export function App() {
                       key={item.id}
                       item={item}
                       unlocked={unlockedMap[item.slug]}
+                      needsSignature={Boolean(needsSignature[item.slug])}
                       devMode={devMode}
                       tipValue={tipBySlug[item.slug]}
                       onTipChange={(slug, val) =>

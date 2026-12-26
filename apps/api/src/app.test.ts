@@ -1,9 +1,246 @@
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { type PaymentRequiredChallenge, X402_HEADERS } from "@ink402/shared";
 import { SessionKeySigner } from "@ink402/signers";
+import { StrKey } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { MemoryStore } from "./store.js";
 import { buildAuthChallengeMessage, decodeHeaderJson, encodeHeaderJson } from "./x402.js";
+
+type App = ReturnType<typeof createApp>;
+
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+async function requestSignIn(app: App, walletAddress: string) {
+  const res = await app.request("/api/accounts/challenge", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ walletAddress, action: "signin" }),
+  });
+  return (await res.json()) as {
+    challengeHex: string;
+    transactionXdr: string;
+    networkPassphrase: string;
+  };
+}
+
+/** Sign `challenge` with `signer` and try to sign in as `walletAddress`. */
+async function submitSignIn(
+  app: App,
+  walletAddress: string,
+  signer: SessionKeySigner,
+  challenge: Awaited<ReturnType<typeof requestSignIn>>,
+) {
+  return app.request("/api/accounts/signin", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      walletAddress,
+      challengeHex: challenge.challengeHex,
+      signedTransactionXdr: await signer.signTransactionXdr(
+        challenge.transactionXdr,
+        challenge.networkPassphrase,
+      ),
+    }),
+  });
+}
+
+async function signIn(app: App, signer: SessionKeySigner): Promise<string> {
+  const address = await signer.getAddress();
+  const res = await submitSignIn(app, address, signer, await requestSignIn(app, address));
+  expect(res.status).toBe(200);
+  return res.headers.get("set-cookie")?.split(";")[0] ?? "";
+}
+
+async function publish(app: App, cookie: string, fields: Record<string, string> = {}) {
+  const form = new FormData();
+  const values = {
+    title: "Breakfast",
+    summary: "Something about my mornings.",
+    priceUsdc: "0.02",
+    contentText: "I love banana bread",
+    ...fields,
+  };
+  for (const [key, value] of Object.entries(values)) form.append(key, value);
+  return app.request("/api/items", { method: "POST", headers: { Cookie: cookie }, body: form });
+}
+
+async function buy(app: App, slug: string, signer: SessionKeySigner) {
+  const payer = await signer.getAddress();
+  const unpaid = await app.request(`/api/items/${slug}`);
+  const challenge = decodeHeaderJson(
+    unpaid.headers.get(X402_HEADERS.paymentRequired) ?? "",
+  ) as PaymentRequiredChallenge;
+  const req = challenge.accepts[0];
+  if (!req) throw new Error("Expected a payment requirement");
+  const nonce = `nonce-${slug}-${payer}`;
+  const signed = await signer.signAuthEntryPayload(
+    buildAuthChallengeMessage({ ...req, itemSlug: slug, payer, nonce, expirationLedger: 1 }),
+  );
+  return app.request(`/api/items/${slug}`, {
+    headers: {
+      [X402_HEADERS.paymentSignature]: encodeHeaderJson({
+        x402Version: 2,
+        scheme: "exact",
+        network: req.network,
+        payer,
+        nonce,
+        expirationLedger: 1,
+        signature: signed.signatureBase64,
+        authEntryHash: signed.authEntryHashHex,
+        mode: "testnet_simulated",
+      }),
+    },
+  });
+}
+
+describe("wallet proof", () => {
+  it("shows a bought secret again only to the wallet that bought it", async () => {
+    const app = createApp({ mode: "simulated" });
+    const buyer = new SessionKeySigner();
+    const buyerAddress = await buyer.getAddress();
+    expect((await buy(app, "banana-bread", buyer)).status).toBe(200);
+
+    const read = (headers: Record<string, string>) =>
+      app.request("/api/items/banana-bread", { headers });
+
+    // The buyer's public address is not proof, with or without someone else's session.
+    const strangerCookie = await signIn(app, new SessionKeySigner());
+    for (const cookie of ["", strangerCookie]) {
+      const res = await read({ Cookie: cookie, [X402_HEADERS.payerAddress]: buyerAddress });
+      expect(res.status).toBe(401);
+      const body = await res.text();
+      expect(body).toContain("wallet_proof_required");
+      expect(body).not.toContain("dark kitchen");
+    }
+    expect((await read({ Cookie: strangerCookie })).status).toBe(402);
+
+    const buyerCookie = await signIn(app, buyer);
+    const res = await read({ Cookie: buyerCookie, [X402_HEADERS.payerAddress]: buyerAddress });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("dark kitchen");
+
+    await app.request("/api/accounts/logout", {
+      method: "POST",
+      headers: { Cookie: buyerCookie },
+    });
+    const afterLogout = await read({
+      Cookie: buyerCookie,
+      [X402_HEADERS.payerAddress]: buyerAddress,
+    });
+    expect(afterLogout.status).toBe(401);
+  });
+
+  it("rejects a sign-in signed by another wallet, and a reused challenge", async () => {
+    const app = createApp({ mode: "simulated" });
+    const victim = new SessionKeySigner();
+    const victimAddress = await victim.getAddress();
+
+    const challenge = await requestSignIn(app, victimAddress);
+    const forged = await submitSignIn(app, victimAddress, new SessionKeySigner(), challenge);
+    expect(forged.status).toBe(401);
+    expect(forged.headers.get("set-cookie")).toBeNull();
+    expect((await submitSignIn(app, victimAddress, victim, challenge)).status).toBe(400);
+  });
+
+  it("signs in a passkey only with the key on record, never one sent by the caller", async () => {
+    const store = new MemoryStore();
+    const app = createApp({ mode: "simulated", store });
+    const walletAddress = StrKey.encodeContract(Buffer.alloc(32, 7));
+    const makeKey = () => {
+      const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+      const spki = publicKey.export({ format: "der", type: "spki" });
+      return { privateKey, publicKeyHex: spki.subarray(-65).toString("hex") };
+    };
+    const owner = makeKey();
+    const attacker = makeKey();
+    await store.upsertUserProfile({
+      walletAddress,
+      credentialId: "owner-device",
+      publicKeyHex: owner.publicKeyHex,
+    });
+
+    const attempt = async (key: ReturnType<typeof makeKey>, credentialId: string) => {
+      const { challengeHex } = await requestSignIn(app, walletAddress);
+      const authData = Buffer.alloc(37);
+      authData[32] = 0x01;
+      const clientData = Buffer.from(
+        JSON.stringify({
+          type: "webauthn.get",
+          challenge: Buffer.from(challengeHex, "hex").toString("base64url"),
+        }),
+      );
+      const signature = sign(
+        "sha256",
+        Buffer.concat([authData, createHash("sha256").update(clientData).digest()]),
+        { key: key.privateKey, dsaEncoding: "ieee-p1363" },
+      );
+      const res = await app.request("/api/accounts/signin", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({
+          walletAddress,
+          challengeHex,
+          publicKeyHex: key.publicKeyHex,
+          webauthn: {
+            credentialId,
+            signatureBase64: signature.toString("base64"),
+            authenticatorDataBase64: authData.toString("base64"),
+            clientDataJsonBase64: clientData.toString("base64"),
+          },
+        }),
+      });
+      return res.status;
+    };
+
+    expect(await attempt(attacker, "owner-device")).toBe(401);
+    expect(await attempt(attacker, "attacker-device")).toBe(401);
+    expect(await attempt(owner, "owner-device")).toBe(200);
+  });
+
+  it("lets only the author see, edit and unpublish a secret, and pays the author", async () => {
+    const app = createApp({ mode: "simulated" });
+    const author = new SessionKeySigner();
+    const authorAddress = await author.getAddress();
+    const strangerCookie = await signIn(app, new SessionKeySigner());
+    const authorCookie = await signIn(app, author);
+
+    expect((await publish(app, "")).status).toBe(401);
+
+    // A creatorAddress in the form is ignored: the session decides who gets paid.
+    const created = await publish(app, authorCookie, {
+      creatorAddress: "GBZXN7PIRZGNMHGA7MUUUF4GWPY5AYPV6LY4UV2GL6VJGIQRXFDNMADI",
+    });
+    expect(created.status).toBe(201);
+    const { item } = (await created.json()) as { item: { slug: string } };
+
+    const patch = (cookie: string) =>
+      app.request(`/api/items/${item.slug}`, {
+        method: "PATCH",
+        headers: { ...JSON_HEADERS, Cookie: cookie },
+        body: JSON.stringify({ archived: true }),
+      });
+    const studioSlugs = async (cookie: string) => {
+      const res = await app.request("/api/studio/items", { headers: { Cookie: cookie } });
+      const { items } = (await res.json()) as { items: { slug: string }[] };
+      return items.map((i) => i.slug);
+    };
+
+    expect((await app.request("/api/studio/items")).status).toBe(401);
+    expect(await studioSlugs(strangerCookie)).toEqual([]);
+    expect(await studioSlugs(authorCookie)).toEqual([item.slug]);
+
+    const sale = await buy(app, item.slug, new SessionKeySigner());
+    const { receipt } = (await sale.json()) as { receipt: { payTo: string } };
+    expect(receipt.payTo).toBe(authorAddress);
+
+    expect((await patch("")).status).toBe(401);
+    expect((await patch(strangerCookie)).status).toBe(403);
+    expect((await app.request(`/api/items/${item.slug}`)).status).toBe(402);
+    expect((await patch(authorCookie)).status).toBe(200);
+    expect((await app.request(`/api/items/${item.slug}`)).status).toBe(410);
+  });
+});
 
 describe("ink402 x402 API flow", () => {
   it("completes 402 challenge -> signed unlock -> entitlement reuse -> replay block -> autograph verify", async () => {
@@ -105,13 +342,8 @@ describe("ink402 x402 API flow", () => {
   it("publishes a secret without leaking it, or anything derived from it, before payment", async () => {
     const app = createApp({ mode: "simulated" });
     const secret = "I love banana bread";
-    const form = new FormData();
-    form.append("title", "Breakfast");
-    form.append("summary", "Something about my mornings.");
-    form.append("priceUsdc", "0.02");
-    form.append("contentText", secret);
-
-    const createRes = await app.request("/api/items", { method: "POST", body: form });
+    const cookie = await signIn(app, new SessionKeySigner());
+    const createRes = await publish(app, cookie, { contentText: secret });
     expect(createRes.status).toBe(201);
     const createdText = await createRes.text();
     const { item } = JSON.parse(createdText) as {
@@ -127,7 +359,7 @@ describe("ink402 x402 API flow", () => {
       await paywallRes.text(),
       ...(await Promise.all(
         ["/api/catalog", `/api/items/${item.slug}/preview`, "/api/studio/items", "/llms.txt"].map(
-          async (path) => (await app.request(path)).text(),
+          async (path) => (await app.request(path, { headers: { Cookie: cookie } })).text(),
         ),
       )),
     ];
@@ -141,10 +373,7 @@ describe("ink402 x402 API flow", () => {
 
   it("rejects a secret with no public teaser", async () => {
     const app = createApp({ mode: "simulated" });
-    const form = new FormData();
-    form.append("title", "Breakfast");
-    form.append("contentText", "I love banana bread");
-    const res = await app.request("/api/items", { method: "POST", body: form });
+    const res = await publish(app, await signIn(app, new SessionKeySigner()), { summary: "" });
     expect(res.status).toBe(400);
   });
 

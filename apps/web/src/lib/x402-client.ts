@@ -608,6 +608,58 @@ export async function resolveHandleOrWallet(
   return (await res.json()) as { found: boolean; profile?: UserProfile };
 }
 
+export type WalletSigner = SessionKeySigner | PasskeySigner | LedgerWebHidSigner;
+
+async function readError(res: Response, fallback: string): Promise<Error> {
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  return new Error(body?.error ?? fallback);
+}
+
+/**
+ * Prove control of the wallet with one signature and get a 30-day session cookie.
+ * Does nothing if this wallet is already signed in. Nothing is sent to Stellar.
+ */
+export async function ensureSignedIn(signer: WalletSigner): Promise<void> {
+  const walletAddress = await signer.getAddress();
+  const current = await fetchMyProfile(walletAddress);
+  if (current.authenticated) return;
+
+  const challengeRes = await fetch("/api/accounts/challenge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ walletAddress, action: "signin" }),
+  });
+  if (!challengeRes.ok) throw await readError(challengeRes, "Failed to start sign-in");
+  const challenge = (await challengeRes.json()) as {
+    challengeHex: string;
+    rpId: string;
+    transactionXdr?: string;
+    networkPassphrase?: string;
+  };
+
+  let proof: Record<string, unknown>;
+  if (signer instanceof PasskeySigner) {
+    proof = { webauthn: await signer.signSorobanAuthHash(challenge.challengeHex, challenge.rpId) };
+  } else if (challenge.transactionXdr && challenge.networkPassphrase) {
+    proof = {
+      signedTransactionXdr: await signer.signTransactionXdr(
+        challenge.transactionXdr,
+        challenge.networkPassphrase,
+      ),
+    };
+  } else {
+    throw new Error("The server returned no sign-in challenge for this wallet");
+  }
+
+  const res = await fetch("/api/accounts/signin", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ walletAddress, challengeHex: challenge.challengeHex, ...proof }),
+  });
+  if (!res.ok) throw await readError(res, "Sign-in failed");
+}
+
 export async function claimVerifiedHandle(params: {
   walletAddress: string;
   signer: SessionKeySigner | PasskeySigner;
@@ -891,67 +943,20 @@ export async function fetchDemoBalance(address: string): Promise<string> {
   return json.balanceUsdc;
 }
 
-export async function recoverEntitlementToken(params: {
-  slug: string;
-  signer: SessionKeySigner;
-}): Promise<string | null> {
-  const buyerAddress = await params.signer.getAddress();
-  const timestamp = Date.now();
-  const msg = new TextEncoder().encode(
-    `ink402:recover:${params.slug}:${buyerAddress}:${timestamp}`,
-  );
-  const signed = await params.signer.signAuthEntryPayload(msg);
-
-  const res = await fetch("/api/entitlements/recover", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      itemSlug: params.slug,
-      buyerAddress,
-      timestamp,
-      signature: signed.signatureBase64,
-    }),
-  });
-  if (!res.ok) return null;
-  const json = (await res.json()) as { entitlementToken?: string };
-  return json.entitlementToken ?? null;
-}
-
 export async function unlockItemWithX402(params: {
   slug: string;
-  signer: SessionKeySigner | PasskeySigner | LedgerWebHidSigner;
+  signer: WalletSigner;
   signerMode?: "demo" | "passkey" | "ledger-clear" | "agent-vault";
   existingEntitlementToken?: string;
-  knownOwned?: boolean;
   tipUsdc?: string;
   onStage?: (stage: UnlockStage) => void;
   onTrace: (entry: HttpTraceEntry) => void;
 }): Promise<UnlockResult> {
-  const { slug, signer, signerMode, knownOwned, tipUsdc, onStage, onTrace } = params;
+  const { slug, signer, signerMode, tipUsdc, onStage, onTrace } = params;
   onStage?.("preparing");
-  let existingEntitlementToken = params.existingEntitlementToken;
+  const { existingEntitlementToken } = params;
   const now = () => new Date().toLocaleTimeString();
   const payer = await signer.getAddress();
-
-  // If Postgres says we already own this item but localStorage lacks the token, recover it for free!
-  if (
-    knownOwned &&
-    !existingEntitlementToken &&
-    !(signer instanceof PasskeySigner) &&
-    !(signer instanceof LedgerWebHidSigner)
-  ) {
-    const recovered = await recoverEntitlementToken({ slug, signer });
-    if (recovered) {
-      existingEntitlementToken = recovered;
-      onTrace({
-        id: crypto.randomUUID(),
-        timestamp: now(),
-        step: "POST /api/entitlements/recover",
-        status: 200,
-        summary: "Recovered Entitlement Token via wallet signature ($0.00 USDC)",
-      });
-    }
-  }
 
   // 1. Initial GET (passes X-Payer-Address so server can prepare 0-fee inner tx on live Testnet)
   const initialHeaders: Record<string, string> = {
@@ -967,9 +972,16 @@ export async function unlockItemWithX402(params: {
     initialHeaders[X402_HEADERS.signerKind] = signerMode;
   }
 
-  const firstRes = await fetch(`/api/items/${encodeURIComponent(slug)}`, {
-    headers: initialHeaders,
-  });
+  const requestItem = () =>
+    fetch(`/api/items/${encodeURIComponent(slug)}`, { headers: initialHeaders });
+  let firstRes = await requestItem();
+
+  // This wallet already bought the secret, so sign in and read it again for free.
+  if (firstRes.status === 401) {
+    onStage?.("biometric");
+    await ensureSignedIn(signer);
+    firstRes = await requestItem();
+  }
 
   if (firstRes.status === 200) {
     const data = (await firstRes.json()) as UnlockResult;
@@ -981,7 +993,7 @@ export async function unlockItemWithX402(params: {
       timestamp: now(),
       step: `GET /api/items/${slug} (Entitlement Reused)`,
       status: 200,
-      summary: "Unlocked instantly via X-Entitlement-Token — zero double charge!",
+      summary: "Read again with proof of purchase, at no charge",
     });
     return data;
   }

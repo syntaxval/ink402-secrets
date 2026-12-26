@@ -14,18 +14,22 @@ import { type FormEvent, useEffect, useState } from "react";
 import { formatUsd, type StudioSection } from "../lib/format.js";
 import {
   type AutographVerifyResult,
+  ensureSignedIn,
   fetchStudioItems,
   type HttpTraceEntry,
   publishCreatorItem,
   type StudioItemSummary,
   updateStudioItem,
   verifyImageAutograph,
+  type WalletSigner,
 } from "../lib/x402-client.js";
 
 export interface CreatorStudioProps {
   section: StudioSection;
   onSectionChange: (section: StudioSection) => void;
   activeAddress: string | null;
+  signer: WalletSigner | null;
+  signedIn: boolean;
   verifiedHandle?: string | null;
   verifiedDisplayName?: string | null;
   onPublished: (trace: HttpTraceEntry) => void;
@@ -36,6 +40,8 @@ export function CreatorStudio({
   section,
   onSectionChange,
   activeAddress,
+  signer,
+  signedIn,
   verifiedHandle,
   verifiedDisplayName,
   onPublished,
@@ -70,8 +76,21 @@ export function CreatorStudio({
   const [verifyResult, setVerifyResult] = useState<AutographVerifyResult | null>(null);
 
   const studioQuery = useQuery({
-    queryKey: ["studio-items"],
+    queryKey: ["studio-items", activeAddress],
     queryFn: fetchStudioItems,
+    enabled: signedIn,
+  });
+
+  async function signIn() {
+    if (!signer) throw new Error("Connect a wallet first. It's where your sales are paid.");
+    await ensureSignedIn(signer);
+    await queryClient.invalidateQueries({ queryKey: ["my-profile"] });
+  }
+
+  const signInMutation = useMutation({
+    mutationFn: signIn,
+    onSuccess: () => onError(null),
+    onError: (err) => onError(err.message),
   });
 
   const updateStudioItemMutation = useMutation({
@@ -81,7 +100,7 @@ export function CreatorStudio({
     }: {
       slug: string;
       patch: { title?: string; summary?: string; priceUsdc?: string; archived?: boolean };
-    }) => updateStudioItem(slug, patch),
+    }) => signIn().then(() => updateStudioItem(slug, patch)),
     onSuccess: () => {
       onError(null);
       setEditingSlug(null);
@@ -92,7 +111,10 @@ export function CreatorStudio({
   });
 
   const publishMutation = useMutation({
-    mutationFn: publishCreatorItem,
+    mutationFn: async (form: FormData) => {
+      await signIn();
+      return publishCreatorItem(form);
+    },
     onSuccess: (created) => {
       onError(null);
       setTitle("");
@@ -132,9 +154,6 @@ export function CreatorStudio({
     const form = new FormData();
     form.append("title", title);
     form.append("creatorName", creatorName);
-    if (activeAddress) {
-      form.append("creatorAddress", activeAddress);
-    }
     form.append("summary", summary);
     form.append("priceUsdc", priceUsdc);
     form.append("contentText", contentText);
@@ -202,7 +221,27 @@ export function CreatorStudio({
       </aside>
 
       <div>
-        {section === "manage" ? (
+        {section === "manage" && !signedIn ? (
+          <section className="space-y-3 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 px-6 py-12 text-center">
+            <h2 className="text-sm font-semibold text-slate-100">Your secrets are private</h2>
+            <p className="text-xs text-slate-400">
+              {signer
+                ? "Sign once with your wallet to see and edit what you sell. It's free."
+                : "Connect a wallet to see and edit what you sell."}
+            </p>
+            {signer && (
+              <button
+                type="button"
+                onClick={() => signInMutation.mutate()}
+                disabled={signInMutation.isPending}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-300 disabled:opacity-60"
+              >
+                {signInMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Sign in
+              </button>
+            )}
+          </section>
+        ) : section === "manage" ? (
           <section className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>

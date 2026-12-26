@@ -30,7 +30,6 @@ const HORIZON_TESTNET_URL =
 const SOROBAN_RPC_TESTNET_URL =
   process.env.STELLAR_SOROBAN_RPC_URL ?? "https://soroban-testnet.stellar.org";
 const FRIENDBOT_URL = "https://friendbot.stellar.org";
-const STUDIO_CREATOR_ROLE = "creator:studio";
 const DEMO_BUYER_ROLE = "demo_buyer";
 const TREASURY_ROLE = "treasury";
 const SPLITTER_CONTRACT_ROLE = "contract:splitter";
@@ -229,7 +228,6 @@ interface InitializedRelayer {
   testUsdc: Asset;
   usdcSacId: string;
   creatorAddresses: Record<string, string>;
-  studioCreatorAddress: string;
   treasuryAddress: string | null;
   splitterContractId: string | null;
   splitterFeeBps: number;
@@ -310,8 +308,8 @@ export class StellarTestnetRelayer {
     const relayerPub = relayerKeypair.publicKey();
     const testUsdc = new Asset("USDC", relayerPub);
 
-    // 2. Load or create persisted creator accounts (3 demo creators + 1 shared studio creator)
-    const rolesToEnsure = [...creatorSlugs.map((s) => `creator:${s}`), STUDIO_CREATOR_ROLE];
+    // 2. Load or create persisted creator accounts for the demo secrets
+    const rolesToEnsure = creatorSlugs.map((s) => `creator:${s}`);
     const creatorAddresses: Record<string, string> = {};
     const missingRoles: Array<{ role: string; keypair: Keypair }> = [];
 
@@ -365,7 +363,6 @@ export class StellarTestnetRelayer {
       if (addr) bySlug[slug] = addr;
     }
 
-    const studioCreatorAddress = creatorAddresses[STUDIO_CREATOR_ROLE] ?? relayerPub;
     const usdcSacId = testUsdc.contractId(Networks.TESTNET);
 
     // 3. Load persisted Soroban Ink402Splitter contract & treasury (if deployed)
@@ -392,7 +389,6 @@ export class StellarTestnetRelayer {
       testUsdc,
       usdcSacId,
       creatorAddresses: bySlug,
-      studioCreatorAddress,
       treasuryAddress: savedTreasury?.publicKey ?? null,
       splitterContractId,
       splitterFeeBps,
@@ -545,9 +541,10 @@ export class StellarTestnetRelayer {
     };
   }
 
-  async getStudioCreatorAddress(creatorSlugs: string[]): Promise<string> {
-    const { studioCreatorAddress } = await this.ensureInitialized(creatorSlugs);
-    return studioCreatorAddress;
+  /** Smart accounts hold USDC directly. Classic accounts need a trustline first. */
+  async canReceiveUsdc(address: string, creatorSlugs: string[]): Promise<boolean> {
+    if (address.startsWith("C")) return true;
+    return (await this.getLedgerStatus(address, creatorSlugs)).hasUsdcTrustline;
   }
 
   async getUsdcBalance(address: string, creatorSlugs: string[]): Promise<string> {
@@ -585,9 +582,17 @@ export class StellarTestnetRelayer {
     return Number.isFinite(num) ? num.toFixed(2) : "0.00";
   }
 
+  /**
+   * The author's own wallet, as stored on the secret. Only the built-in demo secrets
+   * pay a server-created account, because nobody wrote them.
+   */
   async resolvePayTo(creatorSlug: string, creatorSlugs: string[]): Promise<string> {
-    const { creatorAddresses, studioCreatorAddress } = await this.ensureInitialized(creatorSlugs);
-    return creatorAddresses[creatorSlug] ?? studioCreatorAddress;
+    const { creatorAddresses } = await this.ensureInitialized(creatorSlugs);
+    const demoAddress = creatorAddresses[creatorSlug];
+    if (demoAddress) return demoAddress;
+    const item = await this.store.getItemBySlug(creatorSlug);
+    if (!item) throw new Error(`No secret found for "${creatorSlug}"`);
+    return item.creatorAddress;
   }
 
   async buildGaslessPaymentTxXdr(params: {
@@ -625,7 +630,8 @@ export class StellarTestnetRelayer {
     const { commitment, memo } = this.buildSaltedCommitment(params.creatorSlug);
 
     // Clear-signed 2-op atomic split for Ledger Nano S v5.5 (no Hash/Blind signing needed!)
-    if (params.clearSignOnly && treasuryAddress) {
+    // Classic payments can't reach a C... author, so those go through the splitter below.
+    if (params.clearSignOnly && treasuryAddress && !payTo.startsWith("C")) {
       const txBuilder = new TransactionBuilder(buyerAccount, {
         fee: "0",
         networkPassphrase: Networks.TESTNET,

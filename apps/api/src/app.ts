@@ -15,6 +15,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { DEMO_CATALOG, type SeededCatalogItem } from "./catalog.js";
 import { resolveRequestRpId } from "./lib/rp-id.js";
+import { readSession } from "./lib/session.js";
 import { createAccountsRouter } from "./routes/accounts.js";
 import { createForensicsRouter } from "./routes/forensics.js";
 import { createLedgerRouter } from "./routes/ledger.js";
@@ -241,6 +242,7 @@ export function createApp(options: CreateAppOptions = {}) {
       "- `GET /api/catalog?q=<query>` — Search sealed secrets by their public teaser",
       "- `GET /api/items/:slug/preview` — Public teaser and USDC price",
       "- `GET /api/items/:slug` — The secret itself (pass `X-Payer-Address` + `X-Signer-Kind: agent-vault` for Ledger-governed BudgetVault spending)",
+      "- `POST /api/entitlements/recover` — Read a secret you already bought again, by signing with the wallet that paid",
       "- `GET /api/budget/:agentAddress` — Check live on-chain Soroban BudgetVault caps & remaining USDC",
       "- `GET /api/splitter` — Inspect live on-chain Ink402Splitter fee & hard 5% cap",
       "",
@@ -315,10 +317,16 @@ export function createApp(options: CreateAppOptions = {}) {
 
   /**
    * Publish a secret at a fixed price. Text only: there are no uploads.
+   * The payout address is the signed-in wallet, never a form field.
    * `summary` is the author's public teaser. Nothing public is ever derived from the secret.
    */
   app.post("/api/items", async (c) => {
     await ensureSeeded();
+    const session = await readSession(c, store);
+    if (!session) {
+      return c.json({ error: "Sign in with your wallet to sell a secret" }, 401);
+    }
+    const creatorAddress = session.walletAddress;
     const body = await c.req.parseBody();
 
     const title = typeof body.title === "string" ? body.title.trim() : "";
@@ -341,18 +349,6 @@ export function createApp(options: CreateAppOptions = {}) {
 
     const slug = slugify(title);
     const currentPrice = calculateCurrentPriceUsdc(pricing);
-    const requestedCreatorAddress =
-      typeof body.creatorAddress === "string" ? body.creatorAddress.trim() : "";
-    const creatorAddress =
-      requestedCreatorAddress &&
-      (requestedCreatorAddress.startsWith("C") || requestedCreatorAddress.startsWith("G")) &&
-      requestedCreatorAddress.length === 56
-        ? requestedCreatorAddress
-        : mode === "live" && relayer
-          ? await relayer.getStudioCreatorAddress(seededSlugs)
-          : (DEMO_CATALOG[0]?.creatorAddress ??
-            "GBZXN7PIRZGNMHGA7MUUUF4GWPY5AYPV6LY4UV2GL6VJGIQRXFDNMADI");
-
     const secret = typeof body.contentText === "string" ? body.contentText.trim() : "";
     if (!secret) {
       return c.json({ error: "The secret can't be empty" }, 400);
@@ -374,6 +370,13 @@ export function createApp(options: CreateAppOptions = {}) {
       fullContent: secret,
       originalSha256: createHash("sha256").update(secret).digest("hex"),
     };
+
+    if (relayer && !(await relayer.canReceiveUsdc(creatorAddress, seededSlugs))) {
+      return c.json(
+        { error: "This wallet can't receive USDC yet. Use a Touch ID account, or enable USDC." },
+        400,
+      );
+    }
 
     await store.createItem(newItem);
 
@@ -428,60 +431,31 @@ export function createApp(options: CreateAppOptions = {}) {
       return c.json({ error: "Item not found" }, 404);
     }
 
-    // 1. Check Unlock-Once Entitlement Token (or persisted DB entitlement via X-Payer-Address)
+    // 1. Buyers read their copy again with an entitlement token or a signed-in wallet.
+    // X-Payer-Address alone proves nothing: buyer addresses are public on Stellar.
     const payerHeader = c.req.header(X402_HEADERS.payerAddress);
-    const entitlementHeader = c.req.header(X402_HEADERS.entitlementToken);
-    if (item.accessMode === "unlock_once" && entitlementHeader) {
-      const verified = verifyEntitlementToken(entitlementHeader);
-      const payerMatches = !payerHeader || verified?.buyerAddress === payerHeader;
-      if (verified && verified.itemSlug === item.slug && payerMatches) {
-        const record = await store.getEntitlement(item.slug, verified.buyerAddress);
-        if (record) {
-          const etag = `"ink402-${record.autographId}"`;
-          c.header("ETag", etag);
-          c.header("Cache-Control", "private, max-age=300, stale-while-revalidate=86400");
-          c.header("Vary", `${X402_HEADERS.payerAddress}, ${X402_HEADERS.entitlementToken}`);
-          if (c.req.header("if-none-match") === etag) {
-            return c.body(null, 304);
-          }
-          const existingAutograph = await store.getAutograph(record.autographId);
-          const { stampedContent } = stampContentWithAutograph(
-            item,
-            verified.buyerAddress,
-            record.txHash,
-            record.autographId,
-          );
-          return c.json({
-            item: {
-              slug: item.slug,
-              title: item.title,
-              kind: item.kind,
-              mimeType: item.mimeType,
-              accessMode: item.accessMode,
-            },
-            content: stampedContent,
-            reusedEntitlement: true,
-            autograph: existingAutograph,
-          });
-        }
-      }
-    }
+    const paymentHeader = c.req.header(X402_HEADERS.paymentSignature);
+    if (item.accessMode === "unlock_once" && !paymentHeader) {
+      const token = verifyEntitlementToken(c.req.header(X402_HEADERS.entitlementToken) ?? "");
+      const tokenBuyer = token?.itemSlug === item.slug ? token.buyerAddress : undefined;
+      const sessionBuyer = (await readSession(c, store))?.walletAddress;
+      const provenBuyer = [tokenBuyer, sessionBuyer].find(
+        (buyer) => buyer && (!payerHeader || buyer === payerHeader),
+      );
 
-    // Also honor persisted DB entitlement by X-Payer-Address (so buyers keep access even across devices)
-    if (item.accessMode === "unlock_once" && payerHeader) {
-      const record = await store.getEntitlement(item.slug, payerHeader);
+      const record = provenBuyer ? await store.getEntitlement(item.slug, provenBuyer) : null;
       if (record) {
         const etag = `"ink402-${record.autographId}"`;
         c.header("ETag", etag);
-        c.header("Cache-Control", "private, max-age=300, stale-while-revalidate=86400");
-        c.header("Vary", `${X402_HEADERS.payerAddress}, ${X402_HEADERS.entitlementToken}`);
+        // The browser must ask again each time, so a signed-out browser can't reuse its cache.
+        c.header("Cache-Control", "private, no-cache");
+        c.header("Vary", `Cookie, ${X402_HEADERS.payerAddress}, ${X402_HEADERS.entitlementToken}`);
         if (c.req.header("if-none-match") === etag) {
           return c.body(null, 304);
         }
-        const existingAutograph = await store.getAutograph(record.autographId);
         const { stampedContent } = stampContentWithAutograph(
           item,
-          payerHeader,
+          record.buyerAddress,
           record.txHash,
           record.autographId,
         );
@@ -495,8 +469,19 @@ export function createApp(options: CreateAppOptions = {}) {
           },
           content: stampedContent,
           reusedEntitlement: true,
-          autograph: existingAutograph,
+          autograph: await store.getAutograph(record.autographId),
         });
+      }
+
+      // Asking for proof instead of payment keeps an existing buyer from paying twice.
+      if (payerHeader && (await store.getEntitlement(item.slug, payerHeader))) {
+        return c.json(
+          {
+            error: "This wallet already bought this secret. Sign with it to read it again.",
+            code: "wallet_proof_required",
+          },
+          401,
+        );
       }
     }
 
@@ -509,7 +494,6 @@ export function createApp(options: CreateAppOptions = {}) {
     }
 
     // 2. No payment signature yet -> return HTTP 402 Payment Required + PAYMENT-REQUIRED header
-    const paymentHeader = c.req.header(X402_HEADERS.paymentSignature);
     if (!paymentHeader) {
       const challenge = buildPaymentRequiredChallenge(item, c.req.url);
       const accept = challenge.accepts[0];

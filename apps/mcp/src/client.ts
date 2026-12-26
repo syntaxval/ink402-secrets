@@ -151,7 +151,8 @@ export class Ink402AgentClient {
     if (params.tipUsdc && Number(params.tipUsdc) > 0) {
       headers[X402_HEADERS.tipUsdc] = params.tipUsdc;
     }
-    const cachedToken = this.entitlements.get(params.slug);
+    const cachedToken =
+      this.entitlements.get(params.slug) ?? (await this.recoverPurchase(params.slug, payer));
     if (cachedToken) {
       headers[X402_HEADERS.entitlementToken] = cachedToken;
     }
@@ -248,6 +249,28 @@ export class Ink402AgentClient {
     }
 
     return this.formatUnlocked(paidRes, params.outputPath);
+  }
+
+  /** Tokens are lost on restart, so prove past purchases again by signing. Never pay twice. */
+  private async recoverPurchase(slug: string, buyerAddress: string): Promise<string | undefined> {
+    if (!this.signer) return undefined;
+    const timestamp = Date.now();
+    const signed = await this.signer.signAuthEntryPayload(
+      new TextEncoder().encode(`ink402:recover:${slug}:${buyerAddress}:${timestamp}`),
+    );
+    const res = await this.fetchImpl(`${this.apiUrl}/api/entitlements/recover`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        itemSlug: slug,
+        buyerAddress,
+        timestamp,
+        signature: signed.signatureBase64,
+      }),
+    });
+    if (!res.ok) return undefined;
+    const { entitlementToken } = (await res.json()) as { entitlementToken?: string };
+    return entitlementToken;
   }
 
   private async formatUnlocked(res: Response, outputPath?: string): Promise<BuyItemOutcome> {

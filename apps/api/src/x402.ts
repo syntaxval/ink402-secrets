@@ -12,7 +12,9 @@ import {
 import { verifyEd25519AuthEntrySignature } from "@ink402/signers";
 import type { SeededCatalogItem } from "./catalog.js";
 
-const ENTITLEMENT_SECRET = process.env.ENTITLEMENT_SECRET ?? "ink402-dev-entitlement-secret";
+// Without a configured secret, tokens last until the server restarts. Buyers can still
+// get back in by signing with their wallet. Never fall back to a value from the source code.
+const ENTITLEMENT_SECRET = process.env.ENTITLEMENT_SECRET || randomBytes(32).toString("hex");
 
 export interface AutographRecord {
   autographId: string;
