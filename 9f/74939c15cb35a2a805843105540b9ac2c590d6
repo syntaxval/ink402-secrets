@@ -1,0 +1,33 @@
+apps/api/drizzle.config.ts
+  s_18af36afbb9b32::t_b4a0f9f0b9659c 8
+apps/api/src/autograph-client.ts
+  s_18af36afbb9b32::t_dc86c6223b723e 1
+apps/api/src/db/client.ts
+  s_18af36afbb9b32::t_eb7db62a5b437e 5
+apps/api/src/index.ts
+  s_18af36afbb9b32::t_75d9db832c42b7 4
+apps/mcp/src/index.ts
+  s_18af36afbb9b32::t_fdc5dd96b3f43c 7
+apps/web/vite.config.ts
+  s_18af36afbb9b32::t_9314927f5366a9 8,12,17
+docker-compose.yml
+  s_18af36afbb9b32::t_9686a4036aa184 4,11
+package.json
+  s_18af36afbb9b32::t_5aa12e0d1e9ea2 14-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9f74939c15cb35a2a805843105540b9ac2c590d6",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
