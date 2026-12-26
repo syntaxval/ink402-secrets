@@ -150,14 +150,21 @@ export function verifyEntitlementToken(
   }
 }
 
+/** A buyer pays to reveal a secret. An author pays to post one. */
+export type PaymentPurpose = "reveal" | "post";
+
 /**
- * Ties a payment to one secret and one buyer. The buyer signs this value as part of the payment,
+ * Ties a payment to one purpose, one secret and one payer. The buyer signs this value as part of the payment,
  * so a payment for one secret can never open another. Without the server's key, nobody can tell
  * from the public ledger which secret a payment was for.
  */
-export function paymentReference(itemSlug: string, buyerAddress: string) {
+export function paymentReference(
+  itemSlug: string,
+  buyerAddress: string,
+  purpose: PaymentPurpose = "reveal",
+) {
   const digest = createHmac("sha256", ENTITLEMENT_SECRET)
-    .update(`payment|${itemSlug}|${buyerAddress}`)
+    .update(`${purpose === "post" ? "post" : "payment"}|${itemSlug}|${buyerAddress}`)
     .digest("hex");
   // A splitter argument, and a classic memo, which can hold at most 28 bytes.
   return { contractRef: `c:${digest.slice(0, 32)}`, memo: `ink402:${digest.slice(0, 21)}` };

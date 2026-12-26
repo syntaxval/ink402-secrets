@@ -52,7 +52,24 @@ async function signIn(app: App, signer: SessionKeySigner): Promise<string> {
   return res.headers.get("set-cookie")?.split(";")[0] ?? "";
 }
 
+/** Post a secret and pay its posting fee. Returns the answer to the first step. */
 async function publish(app: App, cookie: string, fields: Record<string, string> = {}) {
+  const res = await draft(app, cookie, fields);
+  if (res.status === 201) {
+    const { item } = (await res.clone().json()) as { item: { slug: string } };
+    expect((await payPostingFee(app, cookie, item.slug)).status).toBe(200);
+  }
+  return res;
+}
+
+async function payPostingFee(app: App, cookie: string, slug: string) {
+  return pay(app, `/api/items/${slug}/publish`, slug, new SessionKeySigner(), {
+    method: "POST",
+    headers: { Cookie: cookie },
+  });
+}
+
+async function draft(app: App, cookie: string, fields: Record<string, string> = {}) {
   const form = new FormData();
   const values = {
     title: "Breakfast",
@@ -65,9 +82,18 @@ async function publish(app: App, cookie: string, fields: Record<string, string> 
   return app.request("/api/items", { method: "POST", headers: { Cookie: cookie }, body: form });
 }
 
-async function buy(app: App, slug: string, signer: SessionKeySigner) {
+const buy = (app: App, slug: string, signer: SessionKeySigner) =>
+  pay(app, `/api/items/${slug}`, slug, signer);
+
+async function pay(
+  app: App,
+  url: string,
+  slug: string,
+  signer: SessionKeySigner,
+  request: { method?: string; headers?: Record<string, string> } = {},
+) {
   const payer = await signer.getAddress();
-  const unpaid = await app.request(`/api/items/${slug}`);
+  const unpaid = await app.request(url, request);
   const challenge = decodeHeaderJson(
     unpaid.headers.get(X402_HEADERS.paymentRequired) ?? "",
   ) as PaymentRequiredChallenge;
@@ -77,8 +103,10 @@ async function buy(app: App, slug: string, signer: SessionKeySigner) {
   const signed = await signer.signAuthEntryPayload(
     buildAuthChallengeMessage({ ...req, itemSlug: slug, payer, nonce, expirationLedger: 1 }),
   );
-  return app.request(`/api/items/${slug}`, {
+  return app.request(url, {
+    ...request,
     headers: {
+      ...request.headers,
       [X402_HEADERS.paymentSignature]: encodeHeaderJson({
         x402Version: 2,
         scheme: "exact",
@@ -93,6 +121,42 @@ async function buy(app: App, slug: string, signer: SessionKeySigner) {
     },
   });
 }
+
+describe("the posting fee", () => {
+  it("keeps a secret hidden until its author has paid", async () => {
+    const app = createApp({ mode: "simulated" });
+    const cookie = await signIn(app, new SessionKeySigner());
+    const res = await draft(app, cookie, { title: "Unpaid draft" });
+    const { item, postingFeeUsdc } = (await res.json()) as {
+      item: { slug: string };
+      postingFeeUsdc: string;
+    };
+    expect(postingFeeUsdc).toBe("0.02");
+
+    const catalog = async () => (await app.request("/api/catalog")).text();
+    expect(await catalog()).not.toContain("Unpaid draft");
+    for (const path of ["", "/preview"]) {
+      expect((await app.request(`/api/items/${item.slug}${path}`)).status).toBe(404);
+    }
+    const publishUrl = `/api/items/${item.slug}/publish`;
+    const stranger = await signIn(app, new SessionKeySigner());
+    for (const Cookie of ["", stranger]) {
+      const res = await app.request(publishUrl, { method: "POST", headers: { Cookie } });
+      expect(res.status).toBe(404);
+    }
+
+    const asked = await app.request(publishUrl, { method: "POST", headers: { Cookie: cookie } });
+    expect(asked.status).toBe(402);
+    expect(await asked.text()).toContain('"amountUsdc":"0.02"');
+    expect(await catalog()).not.toContain("Unpaid draft");
+
+    expect((await payPostingFee(app, cookie, item.slug)).status).toBe(200);
+    expect(await catalog()).toContain("Unpaid draft");
+    // Asking again doesn't charge again.
+    const again = await app.request(publishUrl, { method: "POST", headers: { Cookie: cookie } });
+    expect(again.status).toBe(200);
+  });
+});
 
 describe("wallet proof", () => {
   it("shows a bought secret again only to the wallet that bought it", async () => {

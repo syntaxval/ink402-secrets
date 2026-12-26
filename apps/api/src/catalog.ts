@@ -17,6 +17,8 @@ export interface SeededCatalogItem {
   fullContent: string;
   originalSha256: string;
   archived?: boolean;
+  /** False while the posting fee is unpaid. Missing means published. */
+  published?: boolean;
 }
 
 function demoSecret(input: {

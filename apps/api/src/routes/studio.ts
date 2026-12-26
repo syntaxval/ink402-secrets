@@ -65,7 +65,7 @@ export function createStudioRouter(deps: {
     }
     const slug = c.req.param("slug");
     const existing = await store.getItemBySlug(slug);
-    if (!existing) {
+    if (!existing || existing.published === false) {
       return c.json({ error: "Item not found" }, 404);
     }
     if (existing.creatorAddress !== session.walletAddress) {

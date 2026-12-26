@@ -17,13 +17,14 @@ It runs on testnet. It is a showcase, not a business.
 1. The author writes a secret and a separate public teaser.
 2. They pick a paper, an ink color and a handwriting style.
 3. They set a price, and optionally a limit on how many people can ever know.
-4. They read one warning that a sold secret can't be unsold, then seal it.
+4. They read one warning that a sold secret can't be unsold, pay the $0.02 posting fee and seal it.
 5. The sealed card appears on the wall.
 6. A buyer pays through x402. The money goes straight to the author through the splitter contract.
 7. The buyer gets their own card and can tap "me too".
 
 ## Rules
 
+- Every post costs $0.02, the first one too. Nothing is free, so spam costs money.
 - You can only sell your own secrets. Secrets about other identifiable people are removed.
 - The teaser is never generated from the secret.
 - Each person has one account by default. They can create more, but the app doesn't suggest it.
@@ -119,7 +120,7 @@ Each step should land as its own commit with passing checks.
 
 - **Watermark on flat cards.** It was built for photos. We need to test it on plain paper backgrounds, and add paper grain if detection is weak.
 - **Speed.** Drawing and marking a card should not add a noticeable wait after payment.
-- **Secrets at rest.** Text is stored unencrypted in Postgres today. That is acceptable for a demo and must change before real use.
+- **Secrets at rest.** Text is stored unencrypted in Postgres today. `docs/whisper-lock.md` describes how to change that, so that not even the server can read it.
 
 ## Later
 

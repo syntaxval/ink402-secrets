@@ -36,7 +36,12 @@ import {
   splitAmount,
 } from "./payment-checks.js";
 import type { Ink402Store, SettlementRecord } from "./store.js";
-import { type AutographRecord, paymentReference, stampContentWithAutograph } from "./x402.js";
+import {
+  type AutographRecord,
+  type PaymentPurpose,
+  paymentReference,
+  stampContentWithAutograph,
+} from "./x402.js";
 
 const HORIZON_TESTNET_URL =
   process.env.STELLAR_HORIZON_URL ?? "https://horizon-testnet.stellar.org";
@@ -59,6 +64,7 @@ const MAX_ACCOUNT_FEE = 5_000_000n;
 const MAX_RELAYER_QUEUE = 20;
 
 /** Leave a payment alone this long, because the request that sent it may still be waiting. */
+const UNPAID_POST_LIFETIME_MS = 60 * 60_000;
 const RECONCILE_AFTER_MS = 45_000;
 
 export interface LiveDemoAccount {
@@ -80,11 +86,14 @@ export interface LiveSplitSummary {
   tipUsdc: string;
 }
 
-export interface SettledPurchase {
+export interface SettledPayment {
+  txHash: string;
+  payer: string;
+  payTo: string;
   settlementMs: number;
-  stampedContent: string;
-  autograph: AutographRecord;
   amountUsdc: string;
+  /** What the buyer gets. Null for a posting fee. */
+  purchase: { stampedContent: string; autograph: AutographRecord } | null;
   split?: LiveSplitSummary;
 }
 
@@ -381,7 +390,8 @@ export class StellarTestnetRelayer {
         await this.store.saveSystemAccount({
           role,
           publicKey: keypair.publicKey(),
-          secretKey: keypair.secret(),
+          // These only receive test money. The server never signs for them, so it keeps no key.
+          secretKey: "n/a",
           creationTxHash: setupResult.hash,
         });
       }
@@ -605,10 +615,18 @@ export class StellarTestnetRelayer {
 
   /**
    * The author's own wallet, as stored on the secret. Only the built-in demo secrets
-   * pay a server-created account, because nobody wrote them.
+   * pay a server-created account, because nobody wrote them. Posting fees go to the treasury.
    */
-  async resolvePayTo(creatorSlug: string, creatorSlugs: string[]): Promise<string> {
-    const { creatorAddresses } = await this.ensureInitialized(creatorSlugs);
+  async resolvePayTo(
+    creatorSlug: string,
+    creatorSlugs: string[],
+    purpose: PaymentPurpose = "reveal",
+  ): Promise<string> {
+    const { creatorAddresses, treasuryAddress } = await this.ensureInitialized(creatorSlugs);
+    if (purpose === "post") {
+      if (!treasuryAddress) throw new Error("No treasury is set up to receive posting fees");
+      return treasuryAddress;
+    }
     const demoAddress = creatorAddresses[creatorSlug];
     if (demoAddress) return demoAddress;
     const item = await this.store.getItemBySlug(creatorSlug);
@@ -623,6 +641,7 @@ export class StellarTestnetRelayer {
     tipUsdc?: string;
     clearSignOnly?: boolean;
     creatorSlugs: string[];
+    purpose?: PaymentPurpose;
   }): Promise<{
     innerTxXdr: string;
     networkPassphrase: string;
@@ -638,13 +657,17 @@ export class StellarTestnetRelayer {
   }> {
     const init = await this.ensureInitialized(params.creatorSlugs);
     const { relayerKeypair, testUsdc, usdcSacId, splitterContractId, treasuryAddress } = init;
-    const payTo = await this.resolvePayTo(params.creatorSlug, params.creatorSlugs);
+    const payTo = await this.resolvePayTo(params.creatorSlug, params.creatorSlugs, params.purpose);
     const buyerAccount = await this.horizon.loadAccount(params.buyerAddress);
     const amountAtomic = BigInt(usdcToAtomicUnits(params.amountUsdc));
     const tipAtomic = BigInt(usdcToAtomicUnits(params.tipUsdc ?? "0"));
     const { creatorAtomic, feeAtomic } = splitAmount(amountAtomic, tipAtomic, init.splitterFeeBps);
 
-    const { contractRef, memo } = paymentReference(params.creatorSlug, params.buyerAddress);
+    const { contractRef, memo } = paymentReference(
+      params.creatorSlug,
+      params.buyerAddress,
+      params.purpose,
+    );
 
     // Clear-signed 2-op atomic split for Ledger Nano S v5.5 (no Hash/Blind signing needed!)
     // Classic payments can't reach a C... author, so those go through the splitter below.
@@ -861,18 +884,23 @@ export class StellarTestnetRelayer {
     amountUsdc: string;
     tipUsdc?: string;
     creatorSlugs: string[];
+    purpose?: PaymentPurpose;
   }): Promise<PasskeyAuthChallengeResult> {
     const init = await this.ensureInitialized(params.creatorSlugs);
     if (!init.splitterContractId || !init.treasuryAddress) {
       throw new Error("Soroban Ink402Splitter is not configured on this server");
     }
 
-    const payTo = await this.resolvePayTo(params.creatorSlug, params.creatorSlugs);
+    const payTo = await this.resolvePayTo(params.creatorSlug, params.creatorSlugs, params.purpose);
     const amountAtomic = BigInt(usdcToAtomicUnits(params.amountUsdc));
     const tipAtomic = BigInt(usdcToAtomicUnits(params.tipUsdc ?? "0"));
     const { creatorAtomic, feeAtomic } = splitAmount(amountAtomic, tipAtomic, init.splitterFeeBps);
 
-    const { contractRef } = paymentReference(params.creatorSlug, params.smartAccountAddress);
+    const { contractRef } = paymentReference(
+      params.creatorSlug,
+      params.smartAccountAddress,
+      params.purpose,
+    );
     const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
     const splitter = new Contract(init.splitterContractId);
     const simTx = new TransactionBuilder(relayerAccount, {
@@ -1207,11 +1235,13 @@ export class StellarTestnetRelayer {
     item: SeededCatalogItem,
     priceUsdc: string,
     creatorSlugs: string[],
+    purpose: PaymentPurpose = "reveal",
   ): Promise<ExpectedPayment> {
     const init = await this.ensureInitialized(creatorSlugs);
     return {
+      purpose,
       itemSlug: item.slug,
-      payTo: await this.resolvePayTo(item.slug, creatorSlugs),
+      payTo: await this.resolvePayTo(item.slug, creatorSlugs, purpose),
       priceUsdc,
       feeBps: init.splitterFeeBps,
       usdc: init.testUsdc,
@@ -1230,9 +1260,15 @@ export class StellarTestnetRelayer {
     smartAccountAddress: string;
     signatureExpirationLedger: number;
     creatorSlugs: string[];
-  }): Promise<SettledPurchase> {
+    purpose?: PaymentPurpose;
+  }): Promise<SettledPayment> {
     const startedAt = Date.now();
-    const expected = await this.expectedPayment(params.item, params.priceUsdc, params.creatorSlugs);
+    const expected = await this.expectedPayment(
+      params.item,
+      params.priceUsdc,
+      params.creatorSlugs,
+      params.purpose,
+    );
     const entry = xdr.SorobanAuthorizationEntry.fromXDR(params.authEntryXdr, "base64");
     const { nonce } = requireOwnAuthorization(entry, params.smartAccountAddress);
     const call = requireContractCall(entry);
@@ -1253,7 +1289,10 @@ export class StellarTestnetRelayer {
     return this.withRelayerAccount(async (account) => {
       const tx = await this.prepareAsRelayer(account, operation, MAX_PAYMENT_FEE);
       // The simulation passed, so the passkey signature is real and its nonce is unused.
-      if (await this.store.getEntitlement(params.item.slug, payment.payer)) {
+      if (
+        expected.purpose === "reveal" &&
+        (await this.store.getEntitlement(params.item.slug, payment.payer))
+      ) {
         throw new AlreadyBoughtError(payment.payer);
       }
       // A smart account accepts each nonce once, so it identifies the payment.
@@ -1276,10 +1315,16 @@ export class StellarTestnetRelayer {
     priceUsdc: string;
     signedTransactionXdr: string;
     creatorSlugs: string[];
-  }): Promise<SettledPurchase> {
+    purpose?: PaymentPurpose;
+  }): Promise<SettledPayment> {
     const startedAt = Date.now();
     const { relayerKeypair } = await this.ensureInitialized(params.creatorSlugs);
-    const expected = await this.expectedPayment(params.item, params.priceUsdc, params.creatorSlugs);
+    const expected = await this.expectedPayment(
+      params.item,
+      params.priceUsdc,
+      params.creatorSlugs,
+      params.purpose,
+    );
     const signed = TransactionBuilder.fromXDR(params.signedTransactionXdr, Networks.TESTNET);
     if (!(signed instanceof Transaction)) {
       throw new Error("Expected a standard inner Stellar Transaction XDR");
@@ -1288,7 +1333,7 @@ export class StellarTestnetRelayer {
     if (BigInt(signed.fee) > MAX_PAYMENT_FEE) {
       throw new Error("This transaction costs more than the server is willing to pay");
     }
-    await this.stopIfAlreadyBought(params.item.slug, signed);
+    if (expected.purpose === "reveal") await this.stopIfAlreadyBought(params.item.slug, signed);
 
     // Find out for free if the payment would fail. Once sent, a failed payment costs us a fee.
     const affordable = payment.viaContract
@@ -1319,7 +1364,7 @@ export class StellarTestnetRelayer {
   }
 
   /**
-   * Send a checked payment and record the purchase. The payment is saved before it's sent, so if
+   * Send a checked payment and record what it paid for. The payment is saved before it's sent, so if
    * anything goes wrong after that, `reconcilePendingPayments` still finishes the purchase.
    */
   private async payOnce(params: {
@@ -1330,7 +1375,7 @@ export class StellarTestnetRelayer {
     expected: ExpectedPayment;
     payment: CheckedPayment;
     startedAt: number;
-  }): Promise<SettledPurchase> {
+  }): Promise<SettledPayment> {
     const { item, expected, payment } = params;
     const settlement: SettlementRecord = {
       id: params.id,
@@ -1339,16 +1384,17 @@ export class StellarTestnetRelayer {
       buyerAddress: payment.payer,
       payTo: expected.payTo,
       amountUsdc: expected.priceUsdc,
+      purpose: expected.purpose,
       expiresAtIso: new Date(Number(params.validUntil.timeBounds?.maxTime) * 1000).toISOString(),
     };
     const claim = await this.store.claimSettlement(settlement);
     if (claim === "used") throw new PaymentUsedError();
     if (claim !== "claimed") throw new PaymentPendingError();
 
-    let recorded: Awaited<ReturnType<typeof this.recordPurchase>>;
+    let purchase: SettledPayment["purchase"];
     try {
       await this.submitSorobanTx(params.tx);
-      recorded = await this.recordPurchase(settlement, item);
+      purchase = await this.recordPayment(settlement, item);
     } catch (err) {
       if (err instanceof TransactionRejectedError) {
         await this.store.failSettlement(settlement.id);
@@ -1360,7 +1406,10 @@ export class StellarTestnetRelayer {
 
     const { splitterContractId, treasuryAddress } = expected;
     return {
-      ...recorded,
+      purchase,
+      txHash: settlement.txHash,
+      payer: payment.payer,
+      payTo: expected.payTo,
       settlementMs: Date.now() - params.startedAt,
       amountUsdc: expected.priceUsdc,
       split:
@@ -1379,6 +1428,15 @@ export class StellarTestnetRelayer {
             }
           : undefined,
     };
+  }
+
+  /** Give the payer what they paid for. Posting puts the secret on the wall and hands out nothing. */
+  private async recordPayment(settlement: SettlementRecord, item: SeededCatalogItem) {
+    if (settlement.purpose === "reveal") return this.recordPurchase(settlement, item);
+    if (!(await this.store.completePosting(settlement.id, item.slug))) {
+      throw new Error("The posting fee was already recorded");
+    }
+    return null;
   }
 
   private async recordPurchase(settlement: SettlementRecord, item: SeededCatalogItem) {
@@ -1413,6 +1471,11 @@ export class StellarTestnetRelayer {
     return { stampedContent, autograph };
   }
 
+  /** Forget drafts that were never paid for. */
+  async deleteUnpaidPosts(): Promise<void> {
+    await this.store.deleteUnpaidPosts(new Date(Date.now() - UNPAID_POST_LIFETIME_MS));
+  }
+
   /** Finish payments whose outcome we never saw, for example because the server stopped. */
   async reconcilePendingPayments(): Promise<void> {
     const pending = await this.store.listPendingSettlements(
@@ -1424,7 +1487,7 @@ export class StellarTestnetRelayer {
         if (outcome === "failed") await this.store.failSettlement(settlement.id);
         if (outcome !== "paid") continue;
         const item = await this.store.getItemBySlug(settlement.itemSlug);
-        if (item) await this.recordPurchase(settlement, item);
+        if (item) await this.recordPayment(settlement, item);
       } catch (err) {
         console.error(`[ink402] Could not check payment ${settlement.txHash}:`, err);
       }

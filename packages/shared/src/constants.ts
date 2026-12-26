@@ -21,6 +21,9 @@ export const SECRET_LIMITS = {
   maxPriceUsdc: 10_000,
 } as const;
 
+/** What an author pays to put one secret on the wall. It keeps spam out. */
+export const POSTING_FEE_USDC = "0.02";
+
 export const X402_HEADERS = {
   paymentRequired: "PAYMENT-REQUIRED",
   paymentSignature: "PAYMENT-SIGNATURE",

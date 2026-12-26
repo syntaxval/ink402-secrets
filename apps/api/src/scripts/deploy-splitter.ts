@@ -39,7 +39,32 @@ async function main() {
   const relayerPub = relayerKeypair.publicKey();
   const testUsdc = new Asset("USDC", relayerPub);
 
-  // 1. Ensure dedicated ink402 Treasury account exists on Testnet with a USDC trustline
+  // 1. The wallet that receives the fees. The server only needs its address, so an address you
+  // hold the key to yourself is safest. Without one, a testnet wallet is created here.
+  const ownTreasury = process.env.INK402_TREASURY_ADDRESS;
+  if (ownTreasury) {
+    const account = await horizon.loadAccount(ownTreasury).catch(() => null);
+    const canReceive = account?.balances.some(
+      (b) => "asset_issuer" in b && b.asset_code === "USDC" && b.asset_issuer === relayerPub,
+    );
+    if (!canReceive) {
+      throw new Error(
+        `INK402_TREASURY_ADDRESS can't receive this server's USDC yet. Add a trustline to USDC:${relayerPub} first.`,
+      );
+    }
+    const previous = await store.getSystemAccount("treasury");
+    if (previous && previous.publicKey !== ownTreasury) {
+      // It may still hold money, so keep its key.
+      await store.saveSystemAccount({ ...previous, role: `treasury:${previous.publicKey}` });
+    }
+    await store.saveSystemAccount({
+      role: "treasury",
+      publicKey: ownTreasury,
+      secretKey: "n/a",
+      creationTxHash: null,
+    });
+  }
+
   let treasuryRecord = await store.getSystemAccount("treasury");
   let treasuryExistsOnChain = false;
   if (treasuryRecord) {

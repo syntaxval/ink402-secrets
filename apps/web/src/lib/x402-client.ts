@@ -2,6 +2,7 @@ import {
   type CatalogItemPreview,
   type PaymentReceipt,
   type PaymentRequiredChallenge,
+  POSTING_FEE_USDC,
   X402_HEADERS,
 } from "@ink402/shared";
 import { createPasskeyCredential, LedgerWebHidSigner, PasskeySigner } from "@ink402/signers";
@@ -718,7 +719,11 @@ export async function fetchCatalog(buyer?: string): Promise<CatalogItemPreview[]
   return json.items;
 }
 
-export async function publishCreatorItem(form: FormData): Promise<CatalogItemPreview> {
+/** Save the secret as a draft, then pay the posting fee that puts it on the wall. */
+export async function publishCreatorItem(
+  form: FormData,
+  signer: WalletSigner,
+): Promise<CatalogItemPreview> {
   const res = await fetch("/api/items", {
     method: "POST",
     body: form,
@@ -729,8 +734,34 @@ export async function publishCreatorItem(form: FormData): Promise<CatalogItemPre
     };
     throw new Error(err.error ?? `Publish failed (${res.status})`);
   }
-  const json = (await res.json()) as { item: CatalogItemPreview };
-  return json.item;
+  const { item } = (await res.json()) as { item: CatalogItemPreview };
+
+  const url = `/api/items/${encodeURIComponent(item.slug)}/publish`;
+  const asked = await fetch(url, {
+    method: "POST",
+    headers:
+      signer instanceof LedgerWebHidSigner ? { [X402_HEADERS.signerKind]: "ledger-clear" } : {},
+  });
+  if (asked.status !== 402) throw await readError(asked, "Couldn't ask for the posting fee");
+  const { requirement } = readChallenge(asked);
+  if (requirement.amountUsdc !== POSTING_FEE_USDC) {
+    throw new Error(`The server asked for $${requirement.amountUsdc} instead of the posting fee`);
+  }
+  const paid = await fetch(url, {
+    method: "POST",
+    headers: { [X402_HEADERS.paymentSignature]: await signPayment(signer, requirement) },
+  });
+  if (!paid.ok) throw await readError(paid, "The posting fee didn't go through");
+  return item;
+}
+
+function readChallenge(res: Response) {
+  const raw = res.headers.get(X402_HEADERS.paymentRequired);
+  if (!raw) throw new Error("Server returned 402 without PAYMENT-REQUIRED header");
+  const challenge = decodeBase64Json<PaymentRequiredChallenge>(raw);
+  const requirement = challenge.accepts[0];
+  if (!requirement) throw new Error("Empty payment requirements in 402 challenge");
+  return { raw, challenge, requirement };
 }
 
 export interface StudioItemSummary extends CatalogItemPreview {
@@ -806,6 +837,87 @@ export async function fetchDemoBalance(address: string): Promise<string> {
   return json.balanceUsdc;
 }
 
+/** Sign what a 402 answer asks for, and return the PAYMENT-SIGNATURE header. */
+async function signPayment(
+  signer: WalletSigner,
+  requirement: PaymentRequiredChallenge["accepts"][number],
+): Promise<string> {
+  const payer = await signer.getAddress();
+  const isPasskeyLive =
+    requirement.extra.mode === "testnet_live" &&
+    requirement.extra.authScheme === "soroban_passkey_auth" &&
+    Boolean(requirement.extra.authEntryXdr) &&
+    Boolean(requirement.extra.authEntryHashHex) &&
+    signer instanceof PasskeySigner;
+
+  const isLive =
+    requirement.extra.mode === "testnet_live" &&
+    Boolean(requirement.extra.unsignedTransactionXdr) &&
+    Boolean(requirement.extra.networkPassphrase);
+
+  const nonce = `ink402-${crypto.randomUUID()}`;
+  const expirationLedger =
+    requirement.extra.signatureExpirationLedger ?? Math.floor(Date.now() / 5000) + 18;
+
+  if (
+    isPasskeyLive &&
+    signer instanceof PasskeySigner &&
+    requirement.extra.authEntryXdr &&
+    requirement.extra.authEntryHashHex
+  ) {
+    const webauthn = await signer.signSorobanAuthHash(
+      requirement.extra.authEntryHashHex,
+      requirement.extra.rpId ?? "localhost",
+    );
+    return encodeBase64Json({
+      x402Version: 2 as const,
+      scheme: "exact" as const,
+      network: requirement.network,
+      payer,
+      nonce,
+      expirationLedger,
+      authEntryXdr: requirement.extra.authEntryXdr,
+      webauthn,
+      mode: "testnet_live" as const,
+    });
+  } else if (
+    isLive &&
+    !(signer instanceof PasskeySigner) &&
+    requirement.extra.unsignedTransactionXdr &&
+    requirement.extra.networkPassphrase
+  ) {
+    const signedTransactionXdr = await signer.signTransactionXdr(
+      requirement.extra.unsignedTransactionXdr,
+      requirement.extra.networkPassphrase,
+    );
+    return encodeBase64Json({
+      x402Version: 2 as const,
+      scheme: "exact" as const,
+      network: requirement.network,
+      payer,
+      nonce,
+      expirationLedger,
+      signedTransactionXdr,
+      mode: "testnet_live" as const,
+    });
+  } else if (signer instanceof PasskeySigner) {
+    // Simulated local dev harness (`pnpm dev:sim`) — bypasses live Soroban RPC while testing UI & streaming
+    return encodeBase64Json({
+      x402Version: 2 as const,
+      scheme: "exact" as const,
+      network: requirement.network,
+      payer,
+      nonce,
+      expirationLedger,
+      signature: "simulated-passkey-sig",
+      authEntryHash: nonce,
+      mode: "testnet_simulated" as const,
+    });
+  } else {
+    throw new Error("Hardware Ledger requires live Stellar Testnet mode");
+  }
+}
+
 export async function unlockItemWithX402(params: {
   slug: string;
   signer: WalletSigner;
@@ -861,16 +973,7 @@ export async function unlockItemWithX402(params: {
     throw new Error(err.error ?? `Unexpected status ${firstRes.status}`);
   }
 
-  const rawChallenge = firstRes.headers.get(X402_HEADERS.paymentRequired);
-  if (!rawChallenge) {
-    throw new Error("Server returned 402 without PAYMENT-REQUIRED header");
-  }
-
-  const challenge = decodeBase64Json<PaymentRequiredChallenge>(rawChallenge);
-  const requirement = challenge.accepts[0];
-  if (!requirement) {
-    throw new Error("Empty payment requirements in 402 challenge");
-  }
+  const { raw: rawChallenge, challenge, requirement } = readChallenge(firstRes);
 
   const isPasskeyLive =
     requirement.extra.mode === "testnet_live" &&
@@ -914,68 +1017,7 @@ export async function unlockItemWithX402(params: {
 
   // 2. Sign via WebAuthn Passkey (secp256r1), or Ledger WebHID
   onStage?.("biometric");
-  const nonce = `ink402-${crypto.randomUUID()}`;
-  const expirationLedger =
-    requirement.extra.signatureExpirationLedger ?? Math.floor(Date.now() / 5000) + 18;
-
-  let encodedSignature: string;
-  if (
-    isPasskeyLive &&
-    signer instanceof PasskeySigner &&
-    requirement.extra.authEntryXdr &&
-    requirement.extra.authEntryHashHex
-  ) {
-    const webauthn = await signer.signSorobanAuthHash(
-      requirement.extra.authEntryHashHex,
-      requirement.extra.rpId ?? "localhost",
-    );
-    encodedSignature = encodeBase64Json({
-      x402Version: 2 as const,
-      scheme: "exact" as const,
-      network: requirement.network,
-      payer,
-      nonce,
-      expirationLedger,
-      authEntryXdr: requirement.extra.authEntryXdr,
-      webauthn,
-      mode: "testnet_live" as const,
-    });
-  } else if (
-    isLive &&
-    !(signer instanceof PasskeySigner) &&
-    requirement.extra.unsignedTransactionXdr &&
-    requirement.extra.networkPassphrase
-  ) {
-    const signedTransactionXdr = await signer.signTransactionXdr(
-      requirement.extra.unsignedTransactionXdr,
-      requirement.extra.networkPassphrase,
-    );
-    encodedSignature = encodeBase64Json({
-      x402Version: 2 as const,
-      scheme: "exact" as const,
-      network: requirement.network,
-      payer,
-      nonce,
-      expirationLedger,
-      signedTransactionXdr,
-      mode: "testnet_live" as const,
-    });
-  } else if (signer instanceof PasskeySigner) {
-    // Simulated local dev harness (`pnpm dev:sim`) — bypasses live Soroban RPC while testing UI & streaming
-    encodedSignature = encodeBase64Json({
-      x402Version: 2 as const,
-      scheme: "exact" as const,
-      network: requirement.network,
-      payer,
-      nonce,
-      expirationLedger,
-      signature: "simulated-passkey-sig",
-      authEntryHash: nonce,
-      mode: "testnet_simulated" as const,
-    });
-  } else {
-    throw new Error("Hardware Ledger requires live Stellar Testnet mode");
-  }
+  const encodedSignature = await signPayment(signer, requirement);
 
   // 3. Retry with PAYMENT-SIGNATURE -> Relayer submits real FeeBumpTransaction (~5s on Testnet!)
   onStage?.("settling");

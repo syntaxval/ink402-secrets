@@ -8,15 +8,16 @@ import {
   type Transaction,
   type xdr,
 } from "@stellar/stellar-sdk";
-import { paymentReference } from "./x402.js";
+import { type PaymentPurpose, paymentReference } from "./x402.js";
 
 const BPS_DENOMINATOR = 10_000n;
 
 /** The most a signed payment may keep a transaction alive. Our own expire after 90 to 120 s. */
 const MAX_PAYMENT_LIFETIME_SECONDS = 5 * 60;
 
-/** What one purchase must look like. Everything here comes from the server, not the buyer. */
+/** What one payment must look like. Everything here comes from the server, not the payer. */
 export interface ExpectedPayment {
+  purpose: PaymentPurpose;
   itemSlug: string;
   payTo: string;
   priceUsdc: string;
@@ -118,7 +119,9 @@ export function checkSplitterCall(
     throw new Error("The payment doesn't match the current price");
   }
   if (tipAtomic < 0n) throw new Error("Tip amount cannot be negative");
-  if (String(reference) !== paymentReference(expected.itemSlug, payer).contractRef) {
+  if (
+    String(reference) !== paymentReference(expected.itemSlug, payer, expected.purpose).contractRef
+  ) {
     throw new Error("This payment was made for something else");
   }
   return { payer, tipAtomic, ...splitAmount(amountAtomic, tipAtomic, expected.feeBps) };
@@ -163,7 +166,7 @@ export function checkClassicPayment(
   const { memo } = transaction;
   // A parsed memo comes back as bytes, not as text.
   const memoText = memo.type === "text" && memo.value ? Buffer.from(memo.value).toString() : "";
-  if (memoText !== paymentReference(expected.itemSlug, payer).memo) {
+  if (memoText !== paymentReference(expected.itemSlug, payer, expected.purpose).memo) {
     throw new Error("This payment was made for something else");
   }
   return {

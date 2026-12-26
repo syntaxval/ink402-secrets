@@ -5,6 +5,7 @@ import {
   getStellarExplorerTxUrl,
   type PaymentReceipt,
   PaymentSignaturePayloadSchema,
+  POSTING_FEE_USDC,
   PricingRuleSchema,
   STELLAR_NETWORKS,
   usdcToAtomicUnits,
@@ -29,7 +30,7 @@ import {
   AlreadyBoughtError,
   PaymentPendingError,
   PaymentUsedError,
-  type SettledPurchase,
+  type SettledPayment,
   StellarTestnetRelayer,
 } from "./stellar-testnet.js";
 import { type Ink402Store, MemoryStore, PostgresStore } from "./store.js";
@@ -40,6 +41,7 @@ import {
   decodeHeaderJson,
   type EntitlementRecord,
   encodeHeaderJson,
+  type PaymentPurpose,
   stampContentWithAutograph,
   verifyEntitlementToken,
   verifyPaymentHeaderAndSettle,
@@ -78,6 +80,7 @@ export function createApp(options: CreateAppOptions = {}) {
     const reconcile = () =>
       relayer
         .reconcilePendingPayments()
+        .then(() => relayer.deleteUnpaidPosts())
         .catch((err) => console.error("[ink402] Could not check pending payments:", err));
     void reconcile();
     setInterval(reconcile, 60_000).unref();
@@ -148,6 +151,7 @@ export function createApp(options: CreateAppOptions = {}) {
   app.on("POST", "/api/autographs/verify-image", limitRequests({ max: 10, windowMs: MINUTE }));
   app.on("GET", "/api/items/:slug", limitRequests({ max: 120, windowMs: MINUTE }));
   app.on("POST", "/api/items", limitRequests({ max: 20, windowMs: HOUR }));
+  app.on("POST", "/api/items/:slug/publish", limitRequests({ max: 60, windowMs: HOUR }));
   const postsPerWallet = new RateLimiter(10, HOUR);
 
   app.get("/health", (c) =>
@@ -285,6 +289,7 @@ export function createApp(options: CreateAppOptions = {}) {
       "",
       "## Endpoints",
       "- `GET /api/catalog?q=<query>` — Search sealed secrets by their public teaser",
+      `- Selling costs ${POSTING_FEE_USDC} USDC per secret, paid with x402 at \`POST /api/items/:slug/publish\``,
       "- `GET /api/items/:slug/preview` — Public teaser and USDC price",
       "- `GET /api/items/:slug` — The secret itself, after payment (pass `X-Payer-Address`)",
       "- `POST /api/entitlements/recover` — Read a secret you already bought again, by signing with the wallet that paid",
@@ -365,7 +370,8 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   /**
-   * Publish a secret at a fixed price. Text only: there are no uploads.
+   * Save a secret as an unpaid draft. Nobody can see it until its author pays the posting fee at
+   * `/api/items/:slug/publish`. Text only: there are no uploads.
    * The payout address is the signed-in wallet, never a form field.
    * `summary` is the author's public teaser. Nothing public is ever derived from the secret.
    */
@@ -416,6 +422,7 @@ export function createApp(options: CreateAppOptions = {}) {
       previewPayload: {},
       fullContent: secret,
       originalSha256: createHash("sha256").update(secret).digest("hex"),
+      published: false,
     };
 
     if (relayer && !(await relayer.canReceiveUsdc(creatorAddress, seededSlugs))) {
@@ -443,16 +450,77 @@ export function createApp(options: CreateAppOptions = {}) {
           previewPayload: newItem.previewPayload,
           autographTier: newItem.autographTier,
           unlocked: false,
+          published: false,
         },
+        postingFeeUsdc: POSTING_FEE_USDC,
       },
       201,
     );
   });
 
+  /** The author pays the posting fee through x402, and the secret goes on the wall. */
+  app.post("/api/items/:slug/publish", async (c) => {
+    await ensureSeeded();
+    const session = await readSession(c, store);
+    const item = await store.getItemBySlug(c.req.param("slug"));
+    if (!session || item?.creatorAddress !== session.walletAddress) {
+      return c.json({ error: "Item not found" }, 404);
+    }
+    const author = session.walletAddress;
+    const posted = (payment?: { txHash: string; amountUsdc: string }) =>
+      c.json({
+        slug: item.slug,
+        published: true,
+        payment: payment && {
+          txHash: payment.txHash,
+          amountUsdc: payment.amountUsdc,
+          explorerUrl: getStellarExplorerTxUrl(STELLAR_NETWORKS.testnet, payment.txHash),
+        },
+      });
+    if (item.published !== false) return posted();
+
+    // Charged like a purchase, but for the fee instead of the secret's price.
+    const fee: SeededCatalogItem = {
+      ...item,
+      title: `Posting fee for "${item.title}"`,
+      pricing: { type: "fixed", priceUsdc: POSTING_FEE_USDC },
+    };
+    const paymentHeader = c.req.header(X402_HEADERS.paymentSignature);
+    if (!paymentHeader) return askForPayment(c, fee, "post", author);
+
+    if (relayer) {
+      const settled = await settleLive(c, relayer, paymentHeader, fee, "post");
+      return settled instanceof Response ? settled : posted(settled);
+    }
+
+    const result = await verifyPaymentHeaderAndSettle({
+      rawPaymentHeader: paymentHeader,
+      item: fee,
+      usedNonces: simUsedNonces,
+      demoWallets: simDemoWallets,
+      isAlreadyBought: async () => false,
+    });
+    if (!result.ok) return c.json({ error: result.error }, result.status);
+    if ("alreadyBoughtBy" in result) return posted();
+    const { txHash, payer, payTo, amountUsdc, settledAtIso } = result.receipt;
+    await store.claimSettlement({
+      id: txHash,
+      txHash,
+      itemSlug: item.slug,
+      buyerAddress: payer,
+      payTo,
+      amountUsdc,
+      purpose: "post",
+      expiresAtIso: settledAtIso,
+    });
+    await store.completePosting(txHash, item.slug);
+    return posted({ txHash, amountUsdc });
+  });
+
   app.get("/api/items/:slug/preview", async (c) => {
     await ensureSeeded();
     const item = await store.getItemBySlug(c.req.param("slug"));
-    if (!item) {
+    if (!item || item.published === false) {
       return c.json({ error: "Item not found" }, 404);
     }
     return c.json({
@@ -509,10 +577,148 @@ export function createApp(options: CreateAppOptions = {}) {
     return sendOwnedCopy(c, item, record, entitlementToken);
   }
 
+  /** Answer 402 with everything this wallet needs to sign the payment. */
+  async function askForPayment(
+    c: Context,
+    item: SeededCatalogItem,
+    purpose: PaymentPurpose,
+    payerAddress: string | undefined,
+  ) {
+    const challenge = buildPaymentRequiredChallenge(item, c.req.url);
+    const accept = challenge.accepts[0];
+
+    const rawTip = c.req.header(X402_HEADERS.tipUsdc)?.trim();
+    const tipUsdc = rawTip && /^\d+(\.\d{1,7})?$/.test(rawTip) ? rawTip : "0.00";
+
+    if (mode === "live" && relayer && accept) {
+      const signerKind = c.req.header(X402_HEADERS.signerKind);
+      accept.extra.mode = "testnet_live";
+      accept.extra.tipUsdc = tipUsdc;
+      try {
+        if (payerAddress?.startsWith("C")) {
+          const built = await relayer.buildPasskeyAuthChallenge({
+            smartAccountAddress: payerAddress,
+            creatorSlug: item.slug,
+            amountUsdc: accept.amountUsdc,
+            tipUsdc,
+            creatorSlugs: seededSlugs,
+            purpose,
+          });
+          accept.payTo = built.payTo;
+          accept.asset = built.assetContractId;
+          accept.extra.authScheme = "soroban_passkey_auth";
+          accept.extra.authEntryXdr = built.authEntryXdr;
+          accept.extra.authEntryHashHex = built.authEntryHashHex;
+          accept.extra.signatureExpirationLedger = built.signatureExpirationLedger;
+          accept.extra.rpId = resolveRequestRpId(c);
+          accept.extra.splitterContractId = built.splitterContractId;
+          accept.extra.treasuryAddress = built.treasuryAddress;
+          accept.extra.feeBps = built.feeBps;
+          accept.extra.creatorAmountUsdc = built.creatorAmountUsdc;
+          accept.extra.feeAmountUsdc = built.feeAmountUsdc;
+        } else if (payerAddress) {
+          const built = await relayer.buildGaslessPaymentTxXdr({
+            buyerAddress: payerAddress,
+            creatorSlug: item.slug,
+            amountUsdc: accept.amountUsdc,
+            tipUsdc,
+            clearSignOnly: signerKind === "ledger-clear",
+            creatorSlugs: seededSlugs,
+            purpose,
+          });
+          accept.payTo = built.payTo;
+          accept.asset = built.splitterContractId
+            ? built.assetContractId
+            : `${built.assetCode}:${built.assetIssuer}`;
+          accept.extra.authScheme = "feebump_tx";
+          accept.extra.unsignedTransactionXdr = built.innerTxXdr;
+          accept.extra.networkPassphrase = built.networkPassphrase;
+          if (built.splitterContractId) {
+            accept.extra.splitterContractId = built.splitterContractId;
+            accept.extra.treasuryAddress = built.treasuryAddress;
+            accept.extra.feeBps = built.feeBps;
+            accept.extra.creatorAmountUsdc = built.creatorAmountUsdc;
+            accept.extra.feeAmountUsdc = built.feeAmountUsdc;
+          }
+        }
+      } catch (err) {
+        console.warn(`[ink402] Could not prepare a payment for ${payerAddress}:`, err);
+        return c.json(
+          { error: "This wallet can't pay right now. Check that it has enough USDC." },
+          400,
+        );
+      }
+    } else if (accept) {
+      accept.extra.mode = "testnet_simulated";
+    }
+
+    c.header(X402_HEADERS.paymentRequired, encodeHeaderJson(challenge));
+    return c.json({ error: "Payment Required", challenge }, 402);
+  }
+
+  /** Check and send a signed payment. Returns the error response if it can't be accepted. */
+  async function settleLive(
+    c: Context,
+    relayer: StellarTestnetRelayer,
+    paymentHeader: string,
+    item: SeededCatalogItem,
+    purpose: PaymentPurpose,
+  ): Promise<SettledPayment | Response> {
+    let parsedJson: unknown;
+    try {
+      parsedJson = decodeHeaderJson(paymentHeader);
+    } catch {
+      return c.json({ error: "Malformed base64 PAYMENT-SIGNATURE header" }, 400);
+    }
+
+    const parsed = PaymentSignaturePayloadSchema.safeParse(parsedJson);
+    if (!parsed.success) {
+      return c.json(
+        { error: `Invalid PAYMENT-SIGNATURE: ${parsed.error.issues[0]?.message ?? "invalid"}` },
+        400,
+      );
+    }
+
+    const payload = parsed.data;
+    const expectedAmountUsdc = calculateCurrentPriceUsdc(item.pricing);
+
+    const payment = { item, priceUsdc: expectedAmountUsdc, creatorSlugs: seededSlugs, purpose };
+    try {
+      if (payload.authEntryXdr && payload.webauthn && payload.payer.startsWith("C")) {
+        return await relayer.settlePasskeyPayment({
+          ...payment,
+          authEntryXdr: payload.authEntryXdr,
+          webauthn: payload.webauthn,
+          smartAccountAddress: payload.payer,
+          signatureExpirationLedger: payload.expirationLedger,
+        });
+      } else if (payload.signedTransactionXdr) {
+        return await relayer.settleSignedPayment({
+          ...payment,
+          signedTransactionXdr: payload.signedTransactionXdr,
+        });
+      } else {
+        return c.json(
+          {
+            error:
+              "Missing signedTransactionXdr or WebAuthn passkey authEntryXdr for live Testnet settlement",
+          },
+          400,
+        );
+      }
+    } catch (err) {
+      if (err instanceof AlreadyBoughtError) return sendCopyInsteadOfCharging(c, item, err.payer);
+      if (err instanceof PaymentUsedError) return c.json({ error: err.message }, 409);
+      if (err instanceof PaymentPendingError) return c.json({ error: err.message }, 503);
+      const msg = err instanceof Error ? err.message : "Stellar Testnet settlement failed";
+      return c.json({ error: msg }, 402);
+    }
+  }
+
   app.get("/api/items/:slug", async (c) => {
     await ensureSeeded();
     const item = await store.getItemBySlug(c.req.param("slug"));
-    if (!item) {
+    if (!item || item.published === false) {
       return c.json({ error: "Item not found" }, 404);
     }
 
@@ -554,131 +760,15 @@ export function createApp(options: CreateAppOptions = {}) {
 
     // 2. No payment signature yet -> return HTTP 402 Payment Required + PAYMENT-REQUIRED header
     if (!paymentHeader) {
-      const challenge = buildPaymentRequiredChallenge(item, c.req.url);
-      const accept = challenge.accepts[0];
-
-      const rawTip = c.req.header(X402_HEADERS.tipUsdc)?.trim();
-      const tipUsdc = rawTip && /^\d+(\.\d{1,7})?$/.test(rawTip) ? rawTip : "0.00";
-
-      if (mode === "live" && relayer && accept) {
-        const payerAddress = c.req.header(X402_HEADERS.payerAddress);
-        const signerKind = c.req.header(X402_HEADERS.signerKind);
-        accept.extra.mode = "testnet_live";
-        accept.extra.tipUsdc = tipUsdc;
-        try {
-          if (payerAddress?.startsWith("C")) {
-            const built = await relayer.buildPasskeyAuthChallenge({
-              smartAccountAddress: payerAddress,
-              creatorSlug: item.slug,
-              amountUsdc: accept.amountUsdc,
-              tipUsdc,
-              creatorSlugs: seededSlugs,
-            });
-            accept.payTo = built.payTo;
-            accept.asset = built.assetContractId;
-            accept.extra.authScheme = "soroban_passkey_auth";
-            accept.extra.authEntryXdr = built.authEntryXdr;
-            accept.extra.authEntryHashHex = built.authEntryHashHex;
-            accept.extra.signatureExpirationLedger = built.signatureExpirationLedger;
-            accept.extra.rpId = resolveRequestRpId(c);
-            accept.extra.splitterContractId = built.splitterContractId;
-            accept.extra.treasuryAddress = built.treasuryAddress;
-            accept.extra.feeBps = built.feeBps;
-            accept.extra.creatorAmountUsdc = built.creatorAmountUsdc;
-            accept.extra.feeAmountUsdc = built.feeAmountUsdc;
-          } else if (payerAddress) {
-            const built = await relayer.buildGaslessPaymentTxXdr({
-              buyerAddress: payerAddress,
-              creatorSlug: item.slug,
-              amountUsdc: accept.amountUsdc,
-              tipUsdc,
-              clearSignOnly: signerKind === "ledger-clear",
-              creatorSlugs: seededSlugs,
-            });
-            accept.payTo = built.payTo;
-            accept.asset = built.splitterContractId
-              ? built.assetContractId
-              : `${built.assetCode}:${built.assetIssuer}`;
-            accept.extra.authScheme = "feebump_tx";
-            accept.extra.unsignedTransactionXdr = built.innerTxXdr;
-            accept.extra.networkPassphrase = built.networkPassphrase;
-            if (built.splitterContractId) {
-              accept.extra.splitterContractId = built.splitterContractId;
-              accept.extra.treasuryAddress = built.treasuryAddress;
-              accept.extra.feeBps = built.feeBps;
-              accept.extra.creatorAmountUsdc = built.creatorAmountUsdc;
-              accept.extra.feeAmountUsdc = built.feeAmountUsdc;
-            }
-          }
-        } catch (err) {
-          console.warn(`[ink402] Could not prepare a payment for ${payerAddress}:`, err);
-          return c.json(
-            { error: "This wallet can't pay right now. Check that it has enough USDC." },
-            400,
-          );
-        }
-      } else if (accept) {
-        accept.extra.mode = "testnet_simulated";
-      }
-
-      c.header(X402_HEADERS.paymentRequired, encodeHeaderJson(challenge));
-      return c.json({ error: "Payment Required", challenge }, 402);
+      return askForPayment(c, item, "reveal", c.req.header(X402_HEADERS.payerAddress));
     }
 
     // 3. Live Stellar Testnet Gasless Fee-Bump Settlement (~5s real on-chain finality!)
     if (mode === "live" && relayer) {
-      let parsedJson: unknown;
-      try {
-        parsedJson = decodeHeaderJson(paymentHeader);
-      } catch {
-        return c.json({ error: "Malformed base64 PAYMENT-SIGNATURE header" }, 400);
-      }
-
-      const parsed = PaymentSignaturePayloadSchema.safeParse(parsedJson);
-      if (!parsed.success) {
-        return c.json(
-          { error: `Invalid PAYMENT-SIGNATURE: ${parsed.error.issues[0]?.message ?? "invalid"}` },
-          400,
-        );
-      }
-
-      const payload = parsed.data;
-      const expectedAmountUsdc = calculateCurrentPriceUsdc(item.pricing);
-
-      const payment = { item, priceUsdc: expectedAmountUsdc, creatorSlugs: seededSlugs };
-      let settled: SettledPurchase;
-      try {
-        if (payload.authEntryXdr && payload.webauthn && payload.payer.startsWith("C")) {
-          settled = await relayer.settlePasskeyPayment({
-            ...payment,
-            authEntryXdr: payload.authEntryXdr,
-            webauthn: payload.webauthn,
-            smartAccountAddress: payload.payer,
-            signatureExpirationLedger: payload.expirationLedger,
-          });
-        } else if (payload.signedTransactionXdr) {
-          settled = await relayer.settleSignedPayment({
-            ...payment,
-            signedTransactionXdr: payload.signedTransactionXdr,
-          });
-        } else {
-          return c.json(
-            {
-              error:
-                "Missing signedTransactionXdr or WebAuthn passkey authEntryXdr for live Testnet settlement",
-            },
-            400,
-          );
-        }
-      } catch (err) {
-        if (err instanceof AlreadyBoughtError) return sendCopyInsteadOfCharging(c, item, err.payer);
-        if (err instanceof PaymentUsedError) return c.json({ error: err.message }, 409);
-        if (err instanceof PaymentPendingError) return c.json({ error: err.message }, 503);
-        const msg = err instanceof Error ? err.message : "Stellar Testnet settlement failed";
-        return c.json({ error: msg }, 402);
-      }
-
-      const { autograph } = settled;
+      const settled = await settleLive(c, relayer, paymentHeader, item, "reveal");
+      if (settled instanceof Response) return settled;
+      if (!settled.purchase) throw new Error("A purchase returned nothing");
+      const { stampedContent, autograph } = settled.purchase;
       const { txHash, buyerAddress } = autograph;
       const receipt: PaymentReceipt = {
         success: true,
@@ -716,7 +806,7 @@ export function createApp(options: CreateAppOptions = {}) {
           mimeType: item.mimeType,
           accessMode: item.accessMode,
         },
-        content: settled.stampedContent,
+        content: stampedContent,
         reusedEntitlement: false,
         receipt,
         autograph,

@@ -1,4 +1,4 @@
-import { SECRET_LIMITS } from "@ink402/shared";
+import { POSTING_FEE_USDC, SECRET_LIMITS } from "@ink402/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -101,8 +101,9 @@ export function CreatorStudio({
 
   const publishMutation = useMutation({
     mutationFn: async (form: FormData) => {
+      if (!signer) throw new Error("Connect a wallet first. It's where your sales are paid.");
       await signIn();
-      return publishCreatorItem(form);
+      return publishCreatorItem(form, signer);
     },
     onSuccess: (created) => {
       onError(null);
@@ -114,10 +115,11 @@ export function CreatorStudio({
         timestamp: new Date().toLocaleTimeString(),
         step: "POST /api/items",
         status: 201,
-        summary: `Published "${created.title}" (${created.currentPriceUsdc} USDC) to PostgreSQL`,
+        summary: `Published "${created.title}" (${created.currentPriceUsdc} USDC) for a ${POSTING_FEE_USDC} USDC posting fee`,
       });
       void queryClient.invalidateQueries({ queryKey: ["catalog"] });
       void queryClient.invalidateQueries({ queryKey: ["studio-items"] });
+      void queryClient.invalidateQueries({ queryKey: ["wallet-balance"] });
     },
     onError: (err) => onError(err.message),
   });
@@ -503,7 +505,8 @@ export function CreatorStudio({
               <h3 className="text-lg font-semibold tracking-tight text-slate-50">Sell a Secret</h3>
               <p className="mt-0.5 text-xs text-slate-400">
                 Only your own secrets, please. Every buyer gets a copy made for them, and a sold
-                secret can&apos;t be unsold.
+                secret can&apos;t be unsold. Posting costs ${POSTING_FEE_USDC}, which keeps spam
+                out.
               </p>
             </div>
 
@@ -594,7 +597,9 @@ export function CreatorStudio({
                   className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-amber-400 px-5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-300 disabled:opacity-60"
                 >
                   {publishMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {publishMutation.isPending ? "Publishing…" : "Publish Drop"}
+                  {publishMutation.isPending
+                    ? "Publishing…"
+                    : `Pay $${POSTING_FEE_USDC} and Publish`}
                 </button>
               </div>
             </form>

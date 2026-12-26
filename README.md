@@ -60,9 +60,24 @@ Testnet only for now. The contracts still have known problems and nobody outside
 
 After pulling changes, run `pnpm --filter @ink402/api exec drizzle-kit push` to update the database.
 
+### The server's wallets
+
+The server creates two wallets on its first start and when you deploy the splitter.
+
+- The **relayer** pays the network fees, so users don't need XLM. The server needs its key to do that.
+- The **treasury** receives the 2% sale fee and the $0.02 posting fee. The server only needs its address.
+
+Their keys are locked before they go into the database. The lock key is in `INK402_LOCK_KEY` (64 hex characters) or, without that, in `~/.ink402-secrets/lock-key`, which the server creates. Back it up, and don't store it next to database backups. Without it, nobody can open the wallets again. `INK402_LOCK_KEY_FILE` changes where the file is.
+
+This protects the wallets if someone copies the database. It doesn't protect them from someone who controls the running server.
+
+To keep the treasury key off the server completely, set `INK402_TREASURY_ADDRESS` to a wallet of your own before you run `deploy-splitter.ts`.
+
+Keys saved by older versions are locked on the next start. Old backups may still contain the unlocked ones.
+
 The server saves each payment before sending it to Stellar. If it stops halfway, it checks the payment again on the next start and gives the buyer their secret.
 
-Whoever runs the server can read every secret in its database.
+Whoever runs the server can read every secret in its database. `docs/whisper-lock.md` is the plan to change that.
 
 ## The AI agent tool
 

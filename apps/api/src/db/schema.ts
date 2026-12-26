@@ -36,6 +36,8 @@ export const items = pgTable(
     originalSha256: text("original_sha256").notNull(),
     contentText: text("content_text").notNull(),
     archived: boolean("archived").default(false).notNull(),
+    /** False until the author's posting fee has arrived. Nobody can see or buy it before that. */
+    published: boolean("published").default(true).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index("items_creator_address_idx").on(table.creatorAddress)],
@@ -78,14 +80,16 @@ export const settlements = pgTable(
     payTo: text("pay_to").notNull(),
     amountUsdc: text("amount_usdc").notNull(),
     status: text("status").notNull(),
+    /** "reveal" when a buyer pays for a secret, "post" when an author pays to publish one. */
+    purpose: text("purpose").default("reveal").notNull(),
     /** After this time Stellar can no longer accept the transaction. */
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    // A buyer can't pay twice for the same secret, even with two requests at the same moment.
+    // Nobody can pay twice for the same thing, even with two requests at the same moment.
     uniqueIndex("settlements_one_per_buyer_uidx")
-      .on(table.itemSlug, table.buyerAddress)
+      .on(table.itemSlug, table.buyerAddress, table.purpose)
       .where(sql`status <> 'failed'`),
     index("settlements_pending_idx").on(table.status, table.createdAt),
   ],

@@ -116,14 +116,22 @@ async function setup() {
     },
   });
 
-  function classicPayment(options: { slug?: string; toAuthor?: string; fee?: string } = {}) {
+  function classicPayment(
+    options: {
+      slug?: string;
+      to?: string;
+      toAuthor?: string;
+      fee?: string;
+      purpose?: "reveal" | "post";
+    } = {},
+  ) {
     const tx = new TransactionBuilder(new Account(buyer.publicKey(), "0"), {
       fee: "0",
       networkPassphrase: Networks.TESTNET,
     })
       .addOperation(
         Operation.payment({
-          destination: author,
+          destination: options.to ?? author,
           asset: usdc,
           amount: options.toAuthor ?? "0.98",
         }),
@@ -131,7 +139,9 @@ async function setup() {
       .addOperation(
         Operation.payment({ destination: treasury, asset: usdc, amount: options.fee ?? "0.02" }),
       )
-      .addMemo(Memo.text(paymentReference(options.slug ?? "one", buyer.publicKey()).memo))
+      .addMemo(
+        Memo.text(paymentReference(options.slug ?? "one", buyer.publicKey(), options.purpose).memo),
+      )
       .setTimeout(120)
       .build();
     tx.sign(buyer);
@@ -172,7 +182,18 @@ async function setup() {
     });
   const owns = async (slug: string) =>
     (await store.getEntitlement(slug, buyer.publicKey())) !== null;
-  return { store, relayer, network, one, two, classicPayment, contractPayment, settle, owns };
+  return {
+    store,
+    relayer,
+    network,
+    buyer,
+    one,
+    two,
+    classicPayment,
+    contractPayment,
+    settle,
+    owns,
+  };
 }
 
 describe("settling a payment", () => {
@@ -185,10 +206,10 @@ describe("settling a payment", () => {
 
   it("sells the secret that was paid for, in both payment forms", async () => {
     const classic = await t.settle(t.one, t.classicPayment());
-    expect(classic.stampedContent).toContain("the text of one");
+    expect(classic.purchase?.stampedContent).toContain("the text of one");
     expect(classic.split).toMatchObject({ creatorAmountUsdc: "0.98", feeAmountUsdc: "0.02" });
     const viaContract = await t.settle(t.two, t.contractPayment({ slug: "two" }));
-    expect(viaContract.stampedContent).toContain("the text of two");
+    expect(viaContract.purchase?.stampedContent).toContain("the text of two");
   });
 
   it("refuses a payment made for another secret by the same author at the same price", async () => {
@@ -199,6 +220,31 @@ describe("settling a payment", () => {
       "made for something else",
     );
     expect(t.network.send).not.toHaveBeenCalled();
+  });
+
+  it("puts a secret on the wall only for a payment made for posting it", async () => {
+    const draft = { ...secret("draft"), creatorAddress: t.buyer.publicKey(), published: false };
+    await t.store.createItem(draft);
+    const isListed = async () => (await t.store.listItems()).some((i) => i.slug === "draft");
+    const post = (tx: string) =>
+      t.relayer.settleSignedPayment({
+        item: draft,
+        priceUsdc: "1.00",
+        signedTransactionXdr: tx,
+        creatorSlugs: [],
+        purpose: "post",
+      });
+    const asPurchase = t.classicPayment({ slug: "draft", to: treasury });
+    await expect(post(asPurchase)).rejects.toThrow("made for something else");
+    const toMyself = t.classicPayment({ slug: "draft", purpose: "post", to: t.buyer.publicKey() });
+    await expect(post(toMyself)).rejects.toThrow("doesn't go to");
+    expect(await isListed()).toBe(false);
+
+    const settled = await post(t.classicPayment({ slug: "draft", purpose: "post", to: treasury }));
+    expect(settled).toMatchObject({ payTo: treasury, purchase: null });
+    expect(await isListed()).toBe(true);
+    // Paying to post is not buying.
+    expect(await t.owns("draft")).toBe(false);
   });
 
   it("uses each payment once, even when it's sent twice at the same moment", async () => {
@@ -272,6 +318,26 @@ describe("a payment whose outcome the server didn't see", () => {
     await expect(t.settle(t.one, t.contractPayment())).rejects.toBeInstanceOf(PaymentPendingError);
     await t.later(1);
     expect(await t.owns("one")).toBe(true);
+  });
+
+  it("publishes a post once Stellar shows the fee", async () => {
+    const t = await interrupted();
+    const draft = { ...secret("draft"), published: false };
+    await t.store.createItem(draft);
+    t.network.send.mockRejectedValueOnce(new Error("connection lost"));
+    const signedTransactionXdr = t.classicPayment({ slug: "draft", purpose: "post", to: treasury });
+    await expect(
+      t.relayer.settleSignedPayment({
+        item: draft,
+        priceUsdc: "1.00",
+        signedTransactionXdr,
+        creatorSlugs: [],
+        purpose: "post",
+      }),
+    ).rejects.toBeInstanceOf(PaymentPendingError);
+    expect((await t.store.getItemBySlug("draft"))?.published).toBe(false);
+    await t.later(1);
+    expect((await t.store.getItemBySlug("draft"))?.published).toBe(true);
   });
 
   it("waits until the deadline has passed on the ledger before it gives up", async () => {

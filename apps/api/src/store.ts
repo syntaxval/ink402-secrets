@@ -1,5 +1,5 @@
 import type { AccessMode, ContentKind, PricingRule } from "@ink402/shared";
-import { and, desc, eq, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, lt, ne, notInArray, sql } from "drizzle-orm";
 import { DEMO_CATALOG, type SeededCatalogItem } from "./catalog.js";
 import { createDbClient, type Ink402Db } from "./db/client.js";
 import {
@@ -11,7 +11,8 @@ import {
   userProfiles,
   userSessions,
 } from "./db/schema.js";
-import type { AutographRecord, EntitlementRecord } from "./x402.js";
+import { KeyVault } from "./lib/key-vault.js";
+import type { AutographRecord, EntitlementRecord, PaymentPurpose } from "./x402.js";
 
 export const DEMO_SEED_STATE_ROLE = "demo_catalog_seed_state";
 
@@ -79,13 +80,14 @@ export interface SettlementRecord {
   buyerAddress: string;
   payTo: string;
   amountUsdc: string;
+  purpose: PaymentPurpose;
   expiresAtIso: string;
 }
 
 /**
  * - `used`: this exact signed payment was sent before.
- * - `pending`: another payment by this buyer for this secret is still being confirmed.
- * - `bought`: this buyer already paid for this secret.
+ * - `pending`: another payment by this wallet for the same thing is still being confirmed.
+ * - `bought`: this wallet already paid for it.
  */
 export type ClaimResult = "claimed" | "used" | "pending" | "bought";
 
@@ -107,6 +109,10 @@ export interface Ink402Store {
     autograph: AutographRecord,
     entitlement: EntitlementRecord,
   ): Promise<boolean>;
+  /** Put a paid post on the wall and close its payment in one step. False if already closed. */
+  completePosting(settlementId: string, itemSlug: string): Promise<boolean>;
+  /** Forget drafts whose posting fee never came. */
+  deleteUnpaidPosts(createdBefore: Date): Promise<void>;
   listPendingSettlements(createdBefore: Date): Promise<SettlementRecord[]>;
   getEntitlement(itemSlug: string, buyerAddress: string): Promise<EntitlementRecord | null>;
   listUnlockedSlugs(buyerAddress: string): Promise<string[]>;
@@ -153,7 +159,7 @@ export class MemoryStore implements Ink402Store {
   }
 
   async listItems(options?: { includeArchived?: boolean }) {
-    const all = Array.from(this.itemMap.values());
+    const all = Array.from(this.itemMap.values()).filter((item) => item.published !== false);
     if (options?.includeArchived) return all;
     return all.filter((item) => !item.archived);
   }
@@ -207,7 +213,9 @@ export class MemoryStore implements Ink402Store {
     if (this.settlementMap.has(record.id)) return "used";
     for (const { record: other, status } of this.settlementMap.values()) {
       const samePurchase =
-        other.itemSlug === record.itemSlug && other.buyerAddress === record.buyerAddress;
+        other.itemSlug === record.itemSlug &&
+        other.buyerAddress === record.buyerAddress &&
+        other.purpose === record.purpose;
       if (samePurchase && status !== "failed") return status === "settled" ? "bought" : "pending";
     }
     this.settlementMap.set(record.id, { record, status: "pending", createdAt: new Date() });
@@ -227,6 +235,18 @@ export class MemoryStore implements Ink402Store {
     await this.saveEntitlement(entitlement);
     return true;
   }
+
+  async completePosting(settlementId: string, itemSlug: string) {
+    const found = this.settlementMap.get(settlementId);
+    const item = this.itemMap.get(itemSlug);
+    if (found?.status !== "pending" || !item) return false;
+    found.status = "settled";
+    this.itemMap.set(itemSlug, { ...item, published: true });
+    return true;
+  }
+
+  // Memory is gone after a restart anyway.
+  async deleteUnpaidPosts() {}
 
   async listPendingSettlements(createdBefore: Date) {
     return Array.from(this.settlementMap.values())
@@ -343,6 +363,7 @@ export class MemoryStore implements Ink402Store {
 export class PostgresStore implements Ink402Store {
   private readonly db: Ink402Db;
   private readonly sqlClient: ReturnType<typeof createDbClient>["sql"];
+  private vault: KeyVault | null = null;
 
   constructor(connectionString?: string) {
     const client = createDbClient(connectionString);
@@ -371,6 +392,7 @@ export class PostgresStore implements Ink402Store {
       fullContent: row.contentText ?? "",
       originalSha256: row.originalSha256,
       archived: row.archived,
+      published: row.published,
     };
   }
 
@@ -438,41 +460,59 @@ export class PostgresStore implements Ink402Store {
       .limit(1);
     const row = rows[0];
     if (!row) return null;
-    return {
+    const record: SystemAccountRecord = {
       role: row.role,
       publicKey: row.publicKey,
       secretKey: row.secretKey,
       creationTxHash: row.creationTxHash,
     };
+    if (KeyVault.isLocked(row.secretKey)) {
+      return { ...record, secretKey: this.openVault().unlock(record) };
+    }
+    // Saved before keys were locked. Saving it again locks it.
+    if (KeyVault.isUnlockedWalletKey(row.secretKey)) await this.saveSystemAccount(record);
+    return record;
+  }
+
+  /** Opened on first use, because most commands never touch a wallet key. */
+  private openVault(): KeyVault {
+    this.vault ??= new KeyVault();
+    return this.vault;
   }
 
   async saveSystemAccount(record: SystemAccountRecord) {
+    const secretKey = KeyVault.isUnlockedWalletKey(record.secretKey)
+      ? this.openVault().lock(record)
+      : record.secretKey;
     await this.db
       .insert(systemAccounts)
       .values({
         role: record.role,
         publicKey: record.publicKey,
-        secretKey: record.secretKey,
+        secretKey,
         creationTxHash: record.creationTxHash,
       })
       .onConflictDoUpdate({
         target: systemAccounts.role,
         set: {
           publicKey: record.publicKey,
-          secretKey: record.secretKey,
+          secretKey,
           creationTxHash: record.creationTxHash,
         },
       });
   }
 
   async listItems(options?: { includeArchived?: boolean }) {
-    const rows = options?.includeArchived
-      ? await this.db.select().from(items).orderBy(desc(items.createdAt))
-      : await this.db
-          .select()
-          .from(items)
-          .where(eq(items.archived, false))
-          .orderBy(desc(items.createdAt));
+    const rows = await this.db
+      .select()
+      .from(items)
+      .where(
+        and(
+          eq(items.published, true),
+          options?.includeArchived ? undefined : eq(items.archived, false),
+        ),
+      )
+      .orderBy(desc(items.createdAt));
     return rows.map((r) => this.rowToCatalogItem(r));
   }
 
@@ -546,6 +586,7 @@ export class PostgresStore implements Ink402Store {
       previewPayloadJson: item.previewPayload,
       originalSha256: item.originalSha256,
       contentText: item.fullContent,
+      published: item.published ?? true,
     });
 
     return item;
@@ -561,6 +602,7 @@ export class PostgresStore implements Ink402Store {
         buyerAddress: record.buyerAddress,
         payTo: record.payTo,
         amountUsdc: record.amountUsdc,
+        purpose: record.purpose,
         status: "pending",
         expiresAt: new Date(record.expiresAtIso),
       })
@@ -581,6 +623,7 @@ export class PostgresStore implements Ink402Store {
         and(
           eq(settlements.itemSlug, record.itemSlug),
           eq(settlements.buyerAddress, record.buyerAddress),
+          eq(settlements.purpose, record.purpose),
           ne(settlements.status, "failed"),
         ),
       )
@@ -609,6 +652,36 @@ export class PostgresStore implements Ink402Store {
     });
   }
 
+  async completePosting(settlementId: string, itemSlug: string) {
+    return this.db.transaction(async (tx) => {
+      const closed = await tx
+        .update(settlements)
+        .set({ status: "settled" })
+        .where(and(eq(settlements.id, settlementId), eq(settlements.status, "pending")))
+        .returning({ id: settlements.id });
+      if (closed.length === 0) return false;
+      await tx.update(items).set({ published: true }).where(eq(items.slug, itemSlug));
+      return true;
+    });
+  }
+
+  async deleteUnpaidPosts(createdBefore: Date) {
+    // A pending payment may still arrive, so its draft has to stay.
+    const beingPaid = this.db
+      .select({ slug: settlements.itemSlug })
+      .from(settlements)
+      .where(eq(settlements.status, "pending"));
+    await this.db
+      .delete(items)
+      .where(
+        and(
+          eq(items.published, false),
+          lt(items.createdAt, createdBefore),
+          notInArray(items.slug, beingPaid),
+        ),
+      );
+  }
+
   async listPendingSettlements(createdBefore: Date) {
     const rows = await this.db
       .select()
@@ -622,6 +695,7 @@ export class PostgresStore implements Ink402Store {
       buyerAddress: row.buyerAddress,
       payTo: row.payTo,
       amountUsdc: row.amountUsdc,
+      purpose: row.purpose as PaymentPurpose,
       expiresAtIso: row.expiresAt.toISOString(),
     }));
   }
