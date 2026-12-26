@@ -1,0 +1,19 @@
+docs/whisper-lock.md
+  s_64f23c2b607c86::t_e7c36e7bb967e4 64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6ceddb1a9dfd7af5c6970af7d6f5ceba3a6e37ae",
+  "prompts": {},
+  "sessions": {
+    "s_64f23c2b607c86": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_64f23c2b607c86",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
