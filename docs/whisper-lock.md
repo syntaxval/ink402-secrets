@@ -61,7 +61,7 @@ The last check is there because the server sends the answers, so that nobody nee
 | The server makes up a buyer                              | Anna's page doesn't answer         |
 | The server shows another price or another text           | Carl's page doesn't pay            |
 | Too little time is left                                  | Ben's page doesn't answer          |
-| Seal and buy in a browser, with a software passkey       | Works, the key takes 7 to 17 s      |
+| Seal and buy in a browser, with a software passkey       | Works, the key takes 7 to 17 s     |
 | Look for the texts in a copy of the server's database    | Only the scrambled texts are there |
 
 ## What it costs, and who pays
