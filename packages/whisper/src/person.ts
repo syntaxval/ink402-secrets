@@ -20,10 +20,11 @@ export interface Wallet {
   master: string;
 }
 
-/** `localStorage` in a browser. */
+/** Shared by the page and the code that runs while the page is closed. */
 export interface Storage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
+  read(key: string): Promise<string | null>;
+  /** Read and write in one step, so that two changes at once can't undo each other. */
+  change(key: string, change: (value: string | null) => string): Promise<void>;
 }
 
 export interface ListedSecret {
@@ -49,6 +50,11 @@ export interface WaitingBuyer {
   buyer: string;
 }
 
+/** Someone who paid for a secret, as the server tells it. */
+export interface Ask extends WaitingBuyer {
+  contractId: string;
+}
+
 /** Saved to be quick. If it is lost, `recall` works it out again. */
 interface Known {
   id: string;
@@ -58,8 +64,7 @@ interface Known {
 }
 
 /** An answer the server took but that wasn't on Stellar yet when we last looked. */
-interface Handed extends WaitingBuyer {
-  contractId: string;
+interface Handed extends Ask {
   until: number;
 }
 
@@ -107,7 +112,7 @@ export class Person {
       feeFor(fees, "seal"),
     );
     const { id, key, box } = sealed;
-    this.remember((memory) => {
+    await this.remember((memory) => {
       memory.known[id] = { id, contractId, key, box };
     });
     await this.api("POST", "/api/whisper/secrets", {
@@ -149,7 +154,7 @@ export class Person {
       contract.latestLedger(),
     ]);
     if (knower) {
-      if (!this.memory().known[id] && !(await this.recall(id, contractId, knower.parcel))) {
+      if (!(await this.memory()).known[id] && !(await this.recall(id, contractId, knower.parcel))) {
         return { state: "elsewhere" };
       }
       return { state: "known", number: knower.number, heardFrom: knower.heardFrom };
@@ -159,14 +164,14 @@ export class Person {
   }
 
   async read(id: string): Promise<string> {
-    const known = this.memory().known[id];
+    const known = (await this.memory()).known[id];
     if (!known) throw new Error("This device doesn't have the key");
     return openText(id, known.key, known.box);
   }
 
   /** Answer everyone who is waiting for a secret this device knows. */
   async answerWaiting(): Promise<Array<WaitingBuyer & { error?: string }>> {
-    const { known, handed } = this.memory();
+    const { known, handed } = await this.memory();
     if (Object.keys(known).length === 0) return [];
     const { waiting } = await this.api<{ waiting: WaitingBuyer[] }>("GET", "/api/whisper/waiting");
     const mine = waiting.filter(({ id, buyer }) => known[id] && buyer !== this.wallet.address);
@@ -186,7 +191,7 @@ export class Person {
 
   /** The server only tells us who is waiting. This checks on Stellar that they really paid. */
   async answer(id: string, buyer: string): Promise<void> {
-    const known = this.memory().known[id];
+    const known = (await this.memory()).known[id];
     if (!known) throw new Error("This device doesn't have the key");
     const { contractId } = known;
     const contract = new WhisperContract(contractId);
@@ -203,7 +208,7 @@ export class Person {
     const { key, hint } = wrapFor(known.key, ask);
     // The server could keep the answer to itself, let the buyer read it and return the money. So
     // note this down first, and answer nobody else until this answer is on Stellar.
-    this.remember((memory) => {
+    await this.remember((memory) => {
       memory.handed = { id, buyer, contractId, until: ask.until };
     });
     const teller = this.wallet.address;
@@ -211,19 +216,28 @@ export class Person {
     if (await this.undelivered()) throw new Error("The answer isn't on Stellar yet");
   }
 
+  /** Answer one buyer without having looked at the secret before. False if someone else did. */
+  async answerFor({ id, buyer, contractId }: Ask): Promise<boolean> {
+    if (await new WhisperContract(contractId).knower(id, buyer)) return false;
+    const { state } = await this.progress(id, contractId);
+    if (state !== "known") throw new Error("This wallet doesn't know the secret");
+    await this.answer(id, buyer);
+    return true;
+  }
+
   /** The last answer the server took, if Stellar doesn't have it. */
   async undelivered(): Promise<Handed | null> {
-    const { handed } = this.memory();
+    const { handed } = await this.memory();
     if (!handed) return null;
     const { id, buyer, contractId } = handed;
     if (!(await new WhisperContract(contractId).knower(id, buyer))) return handed;
-    this.forgetUndelivered();
+    await this.forgetUndelivered();
     return null;
   }
 
   /** Go on answering, for when the server was only down for a while. */
-  forgetUndelivered() {
-    this.remember((memory) => {
+  async forgetUndelivered() {
+    await this.remember((memory) => {
       memory.handed = null;
     });
   }
@@ -255,7 +269,7 @@ export class Person {
     } catch {
       return false;
     }
-    this.remember((memory) => {
+    await this.remember((memory) => {
       memory.known[id] = { id, contractId, key, box };
     });
     return true;
@@ -266,16 +280,16 @@ export class Person {
     return `ink402_whisper_${this.wallet.address}`;
   }
 
-  private memory(): Memory {
-    const saved = this.storage.getItem(this.storageKey);
-    if (saved) return JSON.parse(saved) as Memory;
-    return { known: {}, handed: null };
+  private async memory(): Promise<Memory> {
+    return readMemory(await this.storage.read(this.storageKey));
   }
 
-  private remember(change: (memory: Memory) => void) {
-    const memory = this.memory();
-    change(memory);
-    this.storage.setItem(this.storageKey, JSON.stringify(memory));
+  private async remember(change: (memory: Memory) => void) {
+    await this.storage.change(this.storageKey, (saved) => {
+      const memory = readMemory(saved);
+      change(memory);
+      return JSON.stringify(memory);
+    });
   }
 
   private async api<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
@@ -290,6 +304,10 @@ export class Person {
       throw new Error(json.error ?? `The server didn't answer (${response.status})`);
     return json;
   }
+}
+
+function readMemory(saved: string | null): Memory {
+  return saved ? (JSON.parse(saved) as Memory) : { known: {}, handed: null };
 }
 
 function feeFor(fees: Fees, action: "seal" | "ask"): HelperFee {

@@ -23,9 +23,11 @@
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.5",
     "postgres": "^4.2.0",
+    "web-push": "4.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/web-push": "3.6.4",
     "drizzle-kit": "^0.31.11"
   }
 }

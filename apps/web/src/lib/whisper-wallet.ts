@@ -7,6 +7,8 @@ import {
 import { Person } from "@ink402/whisper";
 import { Keypair } from "@stellar/stellar-sdk";
 import { deriveKeypairFromRecoveryPhrase, deriveSecretsKey } from "./recovery-phrase.js";
+import { turnPushOff } from "./whisper-push.js";
+import { whisperStorage } from "./whisper-storage.js";
 import { openWallet, provisionPasskeyWallet } from "./x402-client.js";
 
 const STORAGE_KEY = "ink402_whisper_wallet";
@@ -27,8 +29,13 @@ export function savedWallet(): WhisperWallet | null {
   return saved ? (JSON.parse(saved) as WhisperWallet) : null;
 }
 
-export function removeWallet(wallet: WhisperWallet) {
-  window.localStorage.removeItem(createPerson(wallet).storageKey);
+export async function removeWallet(wallet: WhisperWallet) {
+  // Without a connection the server keeps a dead address, and drops it at the next push.
+  await turnPushOff().catch(() => {});
+  const { storageKey } = createPerson(wallet);
+  await whisperStorage.remove(storageKey);
+  // Older versions kept the keys here.
+  window.localStorage.removeItem(storageKey);
   window.localStorage.removeItem(STORAGE_KEY);
 }
 
@@ -69,7 +76,7 @@ export async function restoreWallet(phrase: string): Promise<WhisperWallet> {
 }
 
 export function createPerson({ address, master, signer }: WhisperWallet): Person {
-  return new Person({ address, master, sign: signWith(address, signer) }, window.localStorage);
+  return new Person({ address, master, sign: signWith(address, signer) }, whisperStorage);
 }
 
 function signWith(address: string, signer: WhisperWallet["signer"]) {

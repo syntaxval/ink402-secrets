@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import { checkSecretText } from "../lib/secret-text.js";
+import { isPushAddress, type PushSender } from "../push.js";
 import { WhisperRequestError, type WhisperService } from "../whisper.js";
 
 const ADDRESS = /^[CG][A-Z2-7]{55}$/;
@@ -24,14 +25,14 @@ function requireAddress(value: string) {
   if (!ADDRESS.test(value)) throw new WhisperRequestError("This isn't a Stellar address");
 }
 
-export function createWhisperRouter(service: WhisperService | null) {
+export function createWhisperRouter(service: WhisperService | null, push: PushSender | null) {
   const router = new Hono();
 
   router.get("/secrets", async (c) =>
     c.json(service ? await service.list() : { contractId: null, secrets: [] }),
   );
 
-  if (!service) return router;
+  if (!service || !push) return router;
 
   router.get("/secrets/:id", async (c) => {
     const secret = await service.find(c.req.param("id"));
@@ -45,6 +46,24 @@ export function createWhisperRouter(service: WhisperService | null) {
     requireAddress(wallet);
     c.header("Cache-Control", "no-store");
     return c.json(await service.fees(wallet));
+  });
+
+  router.get("/push-key", async (c) => c.json({ publicKey: await push.publicKey() }));
+
+  router.post("/pushes", async (c) => {
+    const { wallet, ...address } = await readFields(c, ["wallet", "endpoint", "p256dh", "auth"]);
+    requireAddress(wallet);
+    if (!isPushAddress(address)) {
+      throw new WhisperRequestError("This browser's push service isn't supported");
+    }
+    await push.save(wallet, address);
+    return c.json({ saved: true }, 201);
+  });
+
+  router.delete("/pushes", async (c) => {
+    const { endpoint } = await readFields(c, ["endpoint"]);
+    await push.forget([endpoint]);
+    return c.json({ saved: false });
   });
 
   router.post("/answers", async (c) => {

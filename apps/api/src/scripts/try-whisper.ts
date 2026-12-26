@@ -52,8 +52,9 @@ async function until<T>(what: string, look: () => Promise<T | null | undefined |
 function createStorage() {
   const values = new Map<string, string>();
   return {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => void values.set(key, value),
+    read: async (key: string) => values.get(key) ?? null,
+    change: async (key: string, change: (value: string | null) => string) =>
+      void values.set(key, change(values.get(key) ?? null)),
   };
 }
 
@@ -174,7 +175,7 @@ await checkMoved("the author gets all of it", before, [PRICE, -PRICE - FEE, 0n])
 // Ben pays and the author stays offline from here on.
 before = await balances();
 await ben.person.buy(listed, HOUR, FEES);
-const annaMemory = JSON.parse(anna.storage.getItem(`ink402_whisper_${anna.wallet.address}`) ?? "");
+const annaMemory = JSON.parse((await anna.storage.read(anna.person.storageKey)) ?? "");
 const annaKey: string = annaMemory.known[id].key;
 const [benAsk, junk, strangerKeys] = await Promise.all([
   contract.asked(id, ben.wallet.address),
@@ -268,8 +269,8 @@ await refuses(
 // It takes Anna's answer for Ben and keeps it.
 lie = { "/api/whisper/answers": {} };
 const copy = createStorage();
-const memoryName = `ink402_whisper_${anna.wallet.address}`;
-copy.setItem(memoryName, anna.storage.getItem(memoryName) ?? "");
+const annaSaved = (await anna.storage.read(anna.person.storageKey)) ?? "";
+await copy.change(anna.person.storageKey, () => annaSaved);
 const annaOnLiar = new Person(anna.wallet, copy, liarUrl);
 await refuses(
   "Anna notices that the server kept her answer",
@@ -302,8 +303,11 @@ for (const { wallet } of [anna, author]) {
   check("but not with other words", progress.state === "elsewhere");
 }
 
-const second = await until("Anna's answer", async () => (await annaAgain.answerWaiting())[0]);
-check("Anna tells Ben, the author is offline", !second.error, second.error);
+// This is what her browser does when a push wakes it up.
+const benPaid = { id, contractId: contract.id, buyer: ben.wallet.address };
+const annaWoken = new Person(anna.wallet, createStorage(), API);
+check("Anna tells Ben, the author is offline", await annaWoken.answerFor(benPaid));
+check("nobody answers twice", !(await authorAgain.answerFor(benPaid)));
 progress = await ben.person.progress(id, contract.id);
 check(
   "Ben is number 2 and heard it from number 1",

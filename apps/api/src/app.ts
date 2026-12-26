@@ -21,6 +21,7 @@ import { limitRequests, RateLimiter, tooManyRequests } from "./lib/rate-limit.js
 import { resolveRequestRpId } from "./lib/rp-id.js";
 import { checkSecretText } from "./lib/secret-text.js";
 import { readSession } from "./lib/session.js";
+import { PushSender } from "./push.js";
 import { createAccountsRouter } from "./routes/accounts.js";
 import { createForensicsRouter } from "./routes/forensics.js";
 import { createLedgerRouter } from "./routes/ledger.js";
@@ -89,9 +90,10 @@ export function createApp(options: CreateAppOptions = {}) {
     setInterval(reconcile, 60_000).unref();
   }
   const seededSlugs = DEMO_CATALOG.map((i) => i.slug);
-  const whisper = relayer
-    ? new WhisperService(createDbClient().db, store, relayer, seededSlugs)
-    : null;
+  const db = relayer ? createDbClient().db : null;
+  const push = db && new PushSender(db, store);
+  const whisper =
+    relayer && db && push ? new WhisperService(db, store, relayer, seededSlugs, push) : null;
   if (whisper) {
     const check = () =>
       whisper.check().catch((err) => console.error("[ink402] Could not check whispers:", err));
@@ -167,6 +169,11 @@ export function createApp(options: CreateAppOptions = {}) {
   app.on("POST", "/api/whisper/secrets", limitRequests({ max: 20, windowMs: HOUR, totalMax: 500 }));
   app.on("POST", "/api/whisper/asks", limitRequests({ max: 60, windowMs: HOUR, totalMax: 1000 }));
   app.on("POST", "/api/whisper/answers", limitRequests({ max: 120, windowMs: MINUTE }));
+  app.on(
+    ["POST", "DELETE"],
+    "/api/whisper/pushes",
+    limitRequests({ max: 60, windowMs: HOUR, totalMax: 1000 }),
+  );
   app.on("GET", "/api/whisper/*", limitRequests({ max: 240, windowMs: MINUTE }));
   const postsPerWallet = new RateLimiter(10, HOUR);
 
@@ -189,7 +196,7 @@ export function createApp(options: CreateAppOptions = {}) {
   app.route("/api", createStudioRouter({ store, ensureSeeded }));
   app.route("/api", createForensicsRouter({ store, ensureSeeded }));
 
-  app.route("/api/whisper", createWhisperRouter(whisper));
+  app.route("/api/whisper", createWhisperRouter(whisper, push));
 
   app.get("/api/splitter", async (c) => {
     await ensureSeeded();

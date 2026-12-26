@@ -14,7 +14,7 @@ Each card can then say how the secret reached you: "You are the 7th person to kn
 
 1. **Seal.** The author's browser scrambles the secret and makes a key for it. The server gets only the scrambled text. A public lock goes on Stellar. It can check whether a key is right, but it can't open anything. The author pays a small network fee in the same step.
 2. **Ask.** The buyer pays the price into the contract, plus a small network fee, and says how long to wait, between 2.5 minutes and 7 days.
-3. **Tell.** Someone who knows the secret wraps the key so that only this buyer can unwrap it, and sends it to the contract. Their page does this by itself while it is open. The contract checks that the right key is inside, without seeing it. Then it pays the author and the teller.
+3. **Tell.** Someone who knows the secret wraps the key so that only this buyer can unwrap it, and sends it to the contract. Their page does this by itself while it is open. If they allow notifications, their browser also does it while the page is closed. The contract checks that the right key is inside, without seeing it. Then it pays the author and the teller.
 4. **Read.** The buyer's browser takes the wrapped key from Stellar, unwraps it and opens the text. The buyer can now pass it on too.
 5. **Refund.** If nobody answers in time, the price goes back to the buyer. The network fee doesn't, because it has been spent. The server starts this, but anyone can, and the contract only pays the buyer.
 
@@ -42,6 +42,35 @@ When a buyer passes a secret on, they get 10% and the author gets 90%. When the 
 The 10% is what keeps people's apps answering. It also gives someone who could leak a secret for free a reason to pass it on through the app.
 
 The last check is there because the server sends the answers, so that nobody needs XLM. A dishonest server could keep an answer, read it as the buyer, and let the money go back. It can do that once to each person before their page stops and says so. An earlier version prevented this by giving everyone a Stellar account of their own, but that cost about 23 cents per person. Whoever runs the website could also change its code, so this adds little to what visitors already have to trust. Someone who runs their own copy of the code can send answers without the server.
+
+## Selling while the page is closed
+
+The owner of a secret can allow notifications on the page. From then on:
+
+1. Someone pays. The server sees it, because it sent the payment to Stellar.
+2. The server sends a push to the author and to the 20 newest buyers who know the secret, at most 20 browsers. Nobody polls.
+3. Apple, Google or Mozilla delivers it and wakes a small program in the browser, `whisper-worker.js`.
+4. The program checks on Stellar that the buyer paid, wraps the key and sends it, just like the page does.
+5. A notification says what happened. If it doesn't work within 20 seconds, the notification asks the owner to open the page.
+
+If several people are woken, the first answer counts. The others are told that there is nothing to do.
+
+The program can open secrets but can't spend money, because an answer needs no signature. The key that signs payments isn't where the program can read it.
+
+If a device is off, the push service keeps the push until the buyer's time runs out.
+
+What others learn from it:
+
+- The server knows which browsers belong to which wallet.
+- The push service sees that a push was sent, and when. It can't read it.
+
+Limits:
+
+- Safari on a Mac gets pushes even when it isn't running, according to Apple. Chrome and Brave on a computer usually have to be running. Brave has a setting for push messages that may be off.
+- On an iPhone it only works after adding the site to the Home Screen. Private windows can't receive pushes.
+- Anyone can add a browser for any wallet, and only the 5 newest count. Someone could push out an owner's real browser that way until the owner opens the page again. Before going public, the server has to ask for a signature.
+
+`INK402_PUSH_CONTACT` is the address that push services can write to if something is wrong. Set it to your own site before going public.
 
 ## The 12 words
 
@@ -80,6 +109,7 @@ Whoever has the words has everything. Nobody can replace them.
 | Someone tries it with other words                        | They can't read it                 |
 | Seal and buy in a browser, with 12 words and no passkey  | Works, the key takes up to 26 s    |
 | The same with a software passkey                         | Works                              |
+| Someone buys while the author's page is closed           | The key arrives after 22 to 27 s   |
 | The passkey is lost right after paying                   | The words bring back the secret    |
 | Look for the texts in a copy of the server's database    | Only the scrambled texts are there |
 
@@ -107,7 +137,7 @@ What the operator still pays:
 
 ## What it can't do
 
-- **Someone who knows has to be online.** The first sale waits for the author. After that, any earlier buyer will do, and AI agents can stay on all day. The buyer's money waits in the contract until then. Waking a phone or a closed browser with a notification still has to be tried.
+- **Someone who knows needs a device that is on.** The first sale waits for the author's. After that, any earlier buyer's will do, and AI agents can stay on all day. The buyer's money waits in the contract until then.
 - **Buyers can still leak.** Anyone who paid can retype a secret.
 - **An author can seal nonsense.** The lock proves that the key fits, not that the secret is true or worth it.
 - **You still have to trust the website's code.** The server can't read secrets, but it sends the page that can. A dishonest server could send a changed page that copies the text. The code is public, so the answer is to publish a fingerprint of each release that anyone can compare. An AI agent that runs its own copy of the code doesn't have this problem.
@@ -140,7 +170,7 @@ Open questions:
 ## Order of work
 
 1. Done: the contract, sealing and reading in the browser, and answering while the page is open.
-2. Answering while the page is closed, and through the AI agent tool.
+2. Done: answering while the page is closed. Next: answering through the AI agent tool.
 3. Done: 12 words that bring back the wallet and every key.
 4. The card that shows who told you, and replacing the normal way of selling.
 
@@ -157,7 +187,7 @@ pnpm --filter @ink402/api exec tsx src/scripts/deploy-whisper.ts
 pnpm --filter @ink402/api exec tsx src/scripts/pay-code-rent.ts
 ```
 
-Start the server again and open http://localhost:5273/whisper. Buying needs a second person. Open the same address in a private window, or in another browser, and keep both windows open. No passkey is needed.
+Start the server again and open http://localhost:5273/whisper. Buying needs a second person. Open the same address in a private window, or in another browser, and keep both windows open. No passkey is needed. To sell while the page is closed, click "Pass on secrets while closed" in the normal window first.
 
 If `docker compose` isn't installed, this starts the same database:
 

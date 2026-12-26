@@ -171,6 +171,19 @@ export const whisperSecrets = pgTable("whisper_secrets", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+/** Browsers that want to be woken when someone pays for a secret their owner knows. */
+export const whisperPushes = pgTable(
+  "whisper_pushes",
+  {
+    endpoint: text("endpoint").primaryKey(),
+    wallet: text("wallet").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("whisper_pushes_wallet_idx").on(table.wallet)],
+);
+
 /** Buyers who paid or are paying. Stellar has the truth, this is a list of what to look up. */
 export const whisperAsks = pgTable(
   "whisper_asks",

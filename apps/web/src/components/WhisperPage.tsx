@@ -8,6 +8,8 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
+import { canReceivePushes, isPushOn, turnPushOff, turnPushOn } from "../lib/whisper-push.js";
+import { ANSWER_LOCK } from "../lib/whisper-storage.js";
 import {
   createPerson,
   removeWallet,
@@ -60,6 +62,7 @@ export default function WhisperPage() {
 
 function RemoveWallet({ wallet, onRemoved }: { wallet: WhisperWallet; onRemoved: () => void }) {
   const [isAsking, setIsAsking] = useState(false);
+  const remove = useMutation({ mutationFn: () => removeWallet(wallet), onSuccess: onRemoved });
   if (!isAsking) {
     return (
       <button type="button" className="self-start underline" onClick={() => setIsAsking(true)}>
@@ -76,10 +79,8 @@ function RemoveWallet({ wallet, onRemoved }: { wallet: WhisperWallet; onRemoved:
         <button
           type="button"
           className={button}
-          onClick={() => {
-            removeWallet(wallet);
-            onRemoved();
-          }}
+          disabled={remove.isPending}
+          onClick={() => remove.mutate()}
         >
           I have them, remove it
         </button>
@@ -87,6 +88,7 @@ function RemoveWallet({ wallet, onRemoved }: { wallet: WhisperWallet; onRemoved:
           Keep it
         </button>
       </div>
+      <Problem error={remove.error} />
     </section>
   );
 }
@@ -120,17 +122,14 @@ function Secrets({ person }: { person: Person }) {
   const mine = cards.filter(isMine);
   const forSale = cards.filter((card) => !isMine(card));
   const isChecking = list.isPending || cards.length < secrets.length;
-  const { count, isStuck, goOn } = useAnswers(person);
+  const { isStuck, goOn } = useAnswers(person);
 
   return (
     <>
       <SealForm person={person} fees={fees.data} />
       <section className="flex flex-col gap-4">
         <h2 className="text-lg font-semibold text-slate-100">Your secrets</h2>
-        <p className="text-sm">
-          Keep this page open to pass on the secrets you know. Passed on since you opened it:{" "}
-          {count}
-        </p>
+        <PassOnWhileClosed person={person} />
         {isStuck && (
           <div role="alert" className="flex flex-col items-start gap-2 text-sm text-rose-400">
             <p>
@@ -162,36 +161,68 @@ function Secrets({ person }: { person: Person }) {
   );
 }
 
+/** Let a push wake this browser when someone pays. */
+function PassOnWhileClosed({ person }: { person: Person }) {
+  const queryClient = useQueryClient();
+  const { address } = person.wallet;
+  const queryKey = ["whisper", "push", address];
+  const isOn = useQuery({ queryKey, queryFn: () => isPushOn(address), retry: 1 });
+  const change = useMutation({
+    mutationFn: () => (isOn.data ? turnPushOff() : turnPushOn(person.wallet)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+  });
+
+  if (!canReceivePushes()) {
+    return (
+      <p className="text-sm">
+        Keep this page open to pass on your secrets. This browser can't do it while the page is
+        closed.
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col items-start gap-2 text-sm">
+      <p>
+        {isOn.data
+          ? "You can close this page. When someone pays, this browser passes the secret on and tells you."
+          : "When someone pays, this page passes the secret on. It has to be open for that, unless you allow notifications."}
+      </p>
+      <button
+        type="button"
+        className={isOn.data ? "underline" : quietButton}
+        disabled={isOn.isPending || change.isPending}
+        onClick={() => change.mutate()}
+      >
+        {isOn.data ? "Stop doing this while the page is closed" : "Pass on secrets while closed"}
+      </button>
+      <Problem error={change.error ?? isOn.error} />
+    </div>
+  );
+}
+
 /** Answer buyers while this page is open. Only one tab does it at a time. */
 function useAnswers(person: Person) {
   const queryClient = useQueryClient();
   const queryKey = ["whisper", "answer", person.wallet.address];
-  const [count, setCount] = useState(0);
   const { data } = useQuery({
     queryKey,
     refetchInterval: 5_000,
     refetchIntervalInBackground: true,
     queryFn: async () =>
-      await navigator.locks.request(
-        "ink402-whisper-answer",
-        { ifAvailable: true },
-        async (lock) => {
-          if (!lock) return { isStuck: false };
-          const results = await person.answerWaiting();
-          for (const { error } of results) {
-            if (error) console.warn(`[whisper] Didn't pass a secret on: ${error}`);
-          }
-          const told = results.filter((result) => !result.error).length;
-          if (told > 0) setCount((before) => before + told);
-          return { isStuck: (await person.undelivered()) !== null };
-        },
-      ),
+      await navigator.locks.request(ANSWER_LOCK, { ifAvailable: true }, async (lock) => {
+        if (!lock) return { isStuck: false };
+        const results = await person.answerWaiting();
+        for (const { error } of results) {
+          if (error) console.warn(`[whisper] Didn't pass a secret on: ${error}`);
+        }
+        return { isStuck: (await person.undelivered()) !== null };
+      }),
   });
-  const goOn = () => {
-    person.forgetUndelivered();
-    void queryClient.invalidateQueries({ queryKey });
+  const goOn = async () => {
+    await person.forgetUndelivered();
+    await queryClient.invalidateQueries({ queryKey });
   };
-  return { count, isStuck: data?.isStuck ?? false, goOn };
+  return { isStuck: data?.isStuck ?? false, goOn };
 }
 
 function SealForm({ person, fees }: { person: Person; fees: Fees | undefined }) {
