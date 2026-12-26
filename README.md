@@ -2,6 +2,10 @@
 
 Permissionless HTTP 402 content paywalls, forensic **Autographs**, and Ledger-governed spending budgets on **Stellar (Soroban + USDC)**.
 
+## Where this is going
+
+This repo is a copy of the media version of ink402 and is being cut down to one idea: anonymous secrets, sold one reveal at a time. See [`docs/secrets-v1-spec.md`](./docs/secrets-v1-spec.md). The rest of this README still describes the media version.
+
 ## Architecture & Roadmap
 
 See [`docs/architecture.md`](./docs/architecture.md) for the complete architecture, decisions log, and 4-milestone MVP roadmap.
@@ -32,8 +36,8 @@ pnpm install
 pnpm dev
 ```
 
-- **Web UI:** http://localhost:5173
-- **API Server:** http://localhost:4020
+- **Web UI:** http://localhost:5273
+- **API Server:** http://localhost:4120
 
 ## Scripts
 
