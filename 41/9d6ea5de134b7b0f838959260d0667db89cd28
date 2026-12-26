@@ -1,0 +1,51 @@
+apps/api/src/app.test.ts
+  s_18af36afbb9b32::t_5754b5f865c45b 1,22-23,35,42,61,72,81,89,105,107,109-114,116-117,120,122,124-148
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_23336efa0102b9 33,235,241-243,247,250,317-318,328,333,356-358,361-377,448,462,482,496,656-660,722,780
+apps/api/src/catalog.ts
+  s_18af36afbb9b32::t_6b96e0233a0cd4 2,10,22-45,48,50-75
+apps/api/src/db/schema.ts
+  s_18af36afbb9b32::t_a6e52ee0526f2d 36
+apps/api/src/routes/forensics.ts
+  s_18af36afbb9b32::t_d8208e67f3aa5e 4,72
+apps/api/src/scripts/wipe-drops.ts
+  s_18af36afbb9b32::t_f1d2ace9d60d4f 39-40,51,122,196
+apps/api/src/store.ts
+  s_18af36afbb9b32::t_3943ba70cb2a6f 1,311,318,365,495
+apps/api/src/x402.ts
+  s_18af36afbb9b32::t_e212284cd0b266 157,160,252-256
+apps/mcp/src/client.test.ts
+  s_18af36afbb9b32::t_e871ff3270c510 12-14,27-28,47,53
+apps/mcp/src/index.ts
+  s_18af36afbb9b32::t_9681ceeb25d04d 27,29
+apps/web/src/App.tsx
+  s_18af36afbb9b32::t_370734abb6540f 26,66,581,798,821,823,835,843,847-848,860,870,931
+apps/web/src/components/CatalogCard.tsx
+  s_18af36afbb9b32::t_08c4439cf075fd 47,60,74,95-97,100,104-107,207,281,291-304,306-307
+apps/web/src/components/CreatorStudio.tsx
+  s_18af36afbb9b32::t_2750794588bd19 55,140,474,476-477,491,498,510,517,536-549,583-584,603-604,608,628,632-633
+apps/web/src/components/DiscoverHero.tsx
+  s_18af36afbb9b32::t_4e6332040b3111 53,56,59-60,82,145-146
+apps/web/src/components/SecretViewerModal.tsx
+  s_18af36afbb9b32::t_031a05df8ddef3 7,13,40,42-44,49,58,64-66
+apps/web/src/lib/format.ts
+  s_18af36afbb9b32::t_ac6b3666f91852 6,46,49
+packages/shared/src/schemas.ts
+  s_18af36afbb9b32::t_8f3fd2a77c6e06 4-5,25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "419d6ea5de134b7b0f838959260d0667db89cd28",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
