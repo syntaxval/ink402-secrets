@@ -443,7 +443,7 @@ export class StellarTestnetRelayer {
   async submitFor(
     who: string,
     entry: xdr.SorobanAuthorizationEntry,
-    target: { contractId: string; functionName: string },
+    target: { contractId: string; functionName: string; maxFee: bigint },
   ) {
     requireOwnAuthorization(entry, who);
     const call = requireContractCall(entry);
@@ -458,28 +458,13 @@ export class StellarTestnetRelayer {
         func: xdr.HostFunction.hostFunctionTypeInvokeContract(call),
         auth: [entry],
       }),
+      target.maxFee,
     );
   }
 
-  submitOperation(operation: xdr.Operation) {
-    return this.callAsRelayer(operation, MAX_PAYMENT_FEE);
-  }
-
-  /** Give a new account some XLM for its network fees. Does nothing if the account exists. */
-  async fundNewAccount(address: string, xlm: string): Promise<void> {
-    if (await this.accountExistsOnChain(address)) return;
-    await this.withRelayerAccount(async (account) => {
-      const { relayerKeypair } = await this.requireInitialized();
-      const tx = new TransactionBuilder(account, {
-        fee: FEE_BID,
-        networkPassphrase: Networks.TESTNET,
-      })
-        .addOperation(Operation.createAccount({ destination: address, startingBalance: xlm }))
-        .setTimeout(60)
-        .build();
-      tx.sign(relayerKeypair);
-      return this.horizon.submitTransaction(tx);
-    });
+  /** `maxFee` is in stroops. */
+  submitOperation(operation: xdr.Operation, maxFee = MAX_PAYMENT_FEE) {
+    return this.callAsRelayer(operation, maxFee);
   }
 
   /**

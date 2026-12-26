@@ -2,19 +2,26 @@ import { createHash } from "node:crypto";
 import { SECRET_LIMITS, usdcToAtomicUnits } from "@ink402/shared";
 import { WhisperContract } from "@ink402/whisper";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { Ink402Db } from "./db/client.js";
-import { whisperAsks, whisperSecrets } from "./db/schema.js";
+import { userProfiles, whisperAsks, whisperSecrets } from "./db/schema.js";
+import { xlmPriceUsd } from "./lib/xlm-price.js";
 import type { StellarTestnetRelayer } from "./stellar-testnet.js";
 import type { Ink402Store } from "./store.js";
 
 export const WHISPER_CONTRACT_ROLE = "contract:whisper";
 
-/** 1 XLM is the least a Stellar account can hold. The rest pays for well over 100 answers. */
-const VOICE_XLM = "2";
+/**
+ * What the server pays the network, in XLM. Asking includes the later answer or refund. Nearly all
+ * of it is rent for storage. Measured on testnet in December 2026. The main network has a longer
+ * minimum, so measure again there. `docs/whisper-lock.md` has an estimate.
+ */
+const NETWORK_COST = { seal: 0.04, ask: 0.045, opening: 0.035 };
 
-/** Each voice costs us real XLM later, so there is a limit for everyone together. */
-const MAX_VOICES_PER_DAY = 200;
+/** Leaves room for prices that move, and for the few transactions that fail. */
+const SAFETY_MARGIN = 1.25;
+const LEAST_FEE_CENTS = 2;
+const UNITS_PER_CENT = 100_000n;
 
 /** A signed call expires after about 5 minutes, so after this it can't arrive any more. */
 const GIVE_UP_AFTER_MS = 10 * 60_000;
@@ -26,6 +33,14 @@ type AskRow = typeof whisperAsks.$inferSelect;
 
 /** Something the person can fix. Its message is safe to show. */
 export class WhisperRequestError extends Error {}
+
+/** What someone signed, and what they agreed to pay the server for sending it. */
+interface PaidRequest {
+  entry: xdr.SorobanAuthorizationEntry;
+  id: string;
+  helper: string;
+  fee: bigint;
+}
 
 function callArguments(authorization: string) {
   try {
@@ -39,10 +54,14 @@ function callArguments(authorization: string) {
 }
 
 /** Take the secret's details from what the author signed, and check that the text belongs to it. */
-export function readSealRequest(body: { author: string; box: string; authorization: string }) {
+export function readSealRequest(body: {
+  author: string;
+  box: string;
+  authorization: string;
+}): PaidRequest & { price: string } {
   const { entry, args } = callArguments(body.authorization);
-  const [id, author, price, , textHash, voice] = args;
-  if (args.length !== 6 || author !== body.author) {
+  const [id, author, price, , textHash, helper, fee] = args;
+  if (args.length !== 7 || author !== body.author) {
     throw new WhisperRequestError("This authorization is for something else");
   }
   if (!/^([0-9a-f]{2})+$/.test(body.box) || body.box.length > MAX_BOX_BYTES * 2) {
@@ -64,50 +83,78 @@ export function readSealRequest(body: { author: string; box: string; authorizati
     entry,
     id: Buffer.from(id).toString("hex"),
     price: String(price),
-    voice: String(voice),
+    helper: String(helper),
+    fee: BigInt(fee),
   };
 }
 
-export function readAskRequest(body: { buyer: string; authorization: string }) {
+export function readAskRequest(body: { buyer: string; authorization: string }): PaidRequest {
   const { entry, args } = callArguments(body.authorization);
-  const [id, buyer] = args;
-  if (args.length !== 6 || buyer !== body.buyer) {
+  const [id, buyer, , , , helper, fee] = args;
+  if (args.length !== 7 || buyer !== body.buyer) {
     throw new WhisperRequestError("This authorization is for something else");
   }
-  return { entry, id: Buffer.from(id).toString("hex") };
+  return {
+    entry,
+    id: Buffer.from(id).toString("hex"),
+    helper: String(helper),
+    fee: BigInt(fee),
+  };
 }
 
+/** What to charge for something that costs this much XLM, in units of 0.0000001 USDC. */
+export function feeFor(costXlm: number, xlmPrice: number): bigint {
+  const cents = Math.ceil(costXlm * xlmPrice * SAFETY_MARGIN * 100);
+  return BigInt(Math.max(LEAST_FEE_CENTS, cents)) * UNITS_PER_CENT;
+}
+
+/** The most the network may take, in stroops, so that this fee still covers it. */
+export function mostCoveredBy(fee: bigint, xlmPrice: number): bigint {
+  return BigInt(Math.floor(Number(fee) / xlmPrice));
+}
+
+// The USDC contract uses 10 for an empty wallet. Sealing and asking can't return our own number 10.
+const WALLET_REASONS = {
+  "10": "Your wallet doesn't have enough USDC",
+  "13": "Your wallet can't hold USDC yet",
+};
+
+const REASONS: Record<"seal" | "ask" | "tell", Record<string, string>> = {
+  seal: {
+    ...WALLET_REASONS,
+    "1": "This secret is already sealed",
+    "3": "The price is too low",
+    "4": "This lock isn't safe",
+  },
+  ask: {
+    ...WALLET_REASONS,
+    "2": "This secret isn't on Stellar",
+    "5": "You already know this secret",
+    "6": "You already paid for this secret",
+    "7": "This waiting time isn't allowed",
+  },
+  tell: {
+    "8": "This buyer isn't waiting any more",
+    "9": "The time for this answer is over",
+    "11": "This wallet doesn't know the secret",
+    "12": "The key is wrong",
+  },
+};
+
 /** Turn a refusal from the contract or from the USDC contract into words. */
-function explain(err: unknown, action: "seal" | "ask"): Error {
+function explain(err: unknown, action: keyof typeof REASONS): unknown {
   const code = /Error\(Contract, #(\d+)\)/.exec(err instanceof Error ? err.message : "")?.[1];
-  const reasons: Record<string, string> = {
-    // The USDC contract uses 10 for an empty wallet. Neither call can return our own number 10.
-    "10": "Your wallet doesn't have enough USDC",
-    "13": "Your wallet can't hold USDC yet",
-    ...(action === "seal"
-      ? { "1": "This secret is already sealed", "3": "The price is too low", "4": "Bad lock" }
-      : {
-          "2": "This secret isn't on Stellar",
-          "5": "You already know this secret",
-          "6": "You already paid for this secret",
-          "7": "This waiting time isn't allowed",
-        }),
-  };
-  const reason = code && reasons[code];
-  return reason
-    ? new WhisperRequestError(reason)
-    : err instanceof Error
-      ? err
-      : new Error("failed");
+  const reason = code && REASONS[action][code];
+  return reason ? new WhisperRequestError(reason) : err;
 }
 
 /**
- * The server's part of the whisper lock. It keeps the scrambled texts, pays network fees and says
- * who is waiting. It never sees a key, wrapped or not. `docs/whisper-lock.md` has the whole design.
+ * The server's part of the whisper lock. It keeps the scrambled texts, sends transactions and says
+ * who is waiting. It only sees keys that are wrapped for someone else. Authors and buyers pay for
+ * what their transactions cost. `docs/whisper-lock.md` has the whole design.
  */
 export class WhisperService {
   private checking = false;
-  private readonly voicesToday = { day: "", count: 0 };
 
   constructor(
     private readonly db: Ink402Db,
@@ -118,6 +165,59 @@ export class WhisperService {
 
   async contractId(): Promise<string | null> {
     return (await this.store.getSystemAccount(WHISPER_CONTRACT_ROLE))?.publicKey ?? null;
+  }
+
+  /** What this wallet has to pay, in units of 0.0000001 USDC. */
+  async fees(wallet: string) {
+    const [treasury, xlmPrice, owesOpening] = await Promise.all([
+      this.store.getSystemAccount("treasury"),
+      xlmPriceUsd(),
+      this.owesOpening(wallet),
+    ]);
+    if (!treasury) throw new WhisperRequestError("The server has no wallet for its fees yet");
+    const opening = owesOpening ? feeFor(NETWORK_COST.opening, xlmPrice) : 0n;
+    return {
+      helper: treasury.publicKey,
+      seal: String(feeFor(NETWORK_COST.seal, xlmPrice) + opening),
+      ask: String(feeFor(NETWORK_COST.ask, xlmPrice) + opening),
+      opening: String(opening),
+    };
+  }
+
+  /** The server opens passkey wallets while they are still empty, so their owners pay later. */
+  private async owesOpening(wallet: string): Promise<boolean> {
+    const [profile] = await this.db
+      .select({ paid: userProfiles.openingPaid })
+      .from(userProfiles)
+      .where(and(eq(userProfiles.walletAddress, wallet), isNotNull(userProfiles.credentialId)));
+    return profile?.paid === false;
+  }
+
+  /** Send what someone signed, but only if their fee covers what the network takes for it. */
+  private async submitPaid(
+    who: string,
+    request: PaidRequest,
+    contractId: string,
+    action: "seal" | "ask",
+  ) {
+    const fees = await this.fees(who);
+    if (request.helper !== fees.helper || request.fee < BigInt(fees[action])) {
+      throw new WhisperRequestError("The fee has changed. Reload the page and try again.");
+    }
+    await this.relayer.ensureInitialized(this.seededSlugs);
+    // The opening part was spent when the wallet was made, so it can't pay for this too.
+    const forThis = request.fee - BigInt(fees.opening);
+    const maxFee = mostCoveredBy(forThis, await xlmPriceUsd());
+    try {
+      const target = { contractId, functionName: action, maxFee };
+      await this.relayer.submitFor(who, request.entry, target);
+    } catch (err) {
+      throw explain(err, action);
+    }
+    await this.db
+      .update(userProfiles)
+      .set({ openingPaid: true })
+      .where(eq(userProfiles.walletAddress, who));
   }
 
   async list() {
@@ -137,9 +237,9 @@ export class WhisperService {
     return { contractId, secrets };
   }
 
-  async box(id: string): Promise<string | null> {
+  async find(id: string): Promise<SecretRow | null> {
     const [row] = await this.db.select().from(whisperSecrets).where(eq(whisperSecrets.id, id));
-    return row?.box ?? null;
+    return row ?? null;
   }
 
   async waiting() {
@@ -154,31 +254,27 @@ export class WhisperService {
   async seal(body: { author: string; title: string; box: string; authorization: string }) {
     const contractId = await this.contractId();
     if (!contractId) throw new WhisperRequestError("The whisper contract isn't deployed yet");
-    const { entry, id, price, voice } = readSealRequest(body);
+    const request = readSealRequest(body);
+    const { id, price } = request;
+    const { author, title, box } = body;
     // Save the text before the fee is paid. If the server stops in between, the check below
     // finds the secret on Stellar and publishes it.
-    const { author, title, box } = body;
     const added = await this.db
       .insert(whisperSecrets)
-      .values({ id, contractId, title, author, voice, price, box })
+      .values({ id, contractId, title, author, price, box })
       .onConflictDoNothing()
       .returning();
     if (added.length === 0) throw new WhisperRequestError("This secret is already here");
-    await this.relayer.ensureInitialized(this.seededSlugs);
-    try {
-      await this.relayer.submitFor(author, entry, { contractId, functionName: "seal" });
-    } catch (err) {
-      throw explain(err, "seal");
-    }
+    await this.submitPaid(author, request, contractId, "seal");
     await this.db.update(whisperSecrets).set({ sealed: true }).where(eq(whisperSecrets.id, id));
-    void this.check();
     return { id };
   }
 
   async ask(body: { buyer: string; authorization: string }) {
-    const { entry, id } = readAskRequest(body);
+    const request = readAskRequest(body);
+    const { id } = request;
     const { buyer } = body;
-    const [secret] = await this.db.select().from(whisperSecrets).where(eq(whisperSecrets.id, id));
+    const secret = await this.find(id);
     if (!secret?.sealed) throw new WhisperRequestError("There is no such secret");
     // Save this before the money moves, so a stopped server still finds the buyer again. A new
     // try restarts the clock, or the check could drop it because of an old one that failed.
@@ -189,50 +285,58 @@ export class WhisperService {
         target: [whisperAsks.secretId, whisperAsks.buyer],
         set: { createdAt: new Date() },
       });
-    await this.relayer.ensureInitialized(this.seededSlugs);
-    try {
-      await this.relayer.submitFor(buyer, entry, {
-        contractId: secret.contractId,
-        functionName: "ask",
-      });
-    } catch (err) {
-      throw explain(err, "ask");
-    }
-    await this.db
-      .update(whisperAsks)
-      .set({ status: "waiting" })
-      .where(
-        and(
-          eq(whisperAsks.secretId, id),
-          eq(whisperAsks.buyer, buyer),
-          eq(whisperAsks.status, "sending"),
-        ),
-      );
+    await this.submitPaid(buyer, request, secret.contractId, "ask");
+    await this.setStatus({ secretId: id, buyer }, "waiting", "sending");
     return { id };
   }
 
-  /** Compare every open row with Stellar, return overdue money and fund new voices. */
+  /** Send an answer. The buyer's fee has covered it. A wrong answer is refused for free. */
+  async answer(body: { id: string; buyer: string; teller: string; key: string; hint: string }) {
+    const { id, buyer, teller, key, hint } = body;
+    const secret = await this.find(id);
+    if (!secret) throw new WhisperRequestError("There is no such secret");
+    await this.relayer.ensureInitialized(this.seededSlugs);
+    const contract = new WhisperContract(secret.contractId);
+    try {
+      const { txHash } = await this.relayer.submitOperation(
+        contract.tellOperation(id, buyer, teller, { key, hint }),
+      );
+      await this.setStatus({ secretId: id, buyer }, "told");
+      return { txHash };
+    } catch (err) {
+      throw explain(err, "tell");
+    }
+  }
+
+  private async setStatus(
+    { secretId, buyer }: Pick<AskRow, "secretId" | "buyer">,
+    status: "waiting" | "told",
+    onlyFrom?: "sending",
+  ) {
+    await this.db
+      .update(whisperAsks)
+      .set({ status })
+      .where(
+        and(
+          eq(whisperAsks.secretId, secretId),
+          eq(whisperAsks.buyer, buyer),
+          onlyFrom && eq(whisperAsks.status, onlyFrom),
+        ),
+      );
+  }
+
+  /** Compare every open row with Stellar, and return money that waited too long. */
   async check(): Promise<void> {
     if (this.checking) return;
     this.checking = true;
     try {
-      await this.relayer.ensureInitialized(this.seededSlugs);
       const [secrets, asks] = await Promise.all([
-        this.db
-          .select()
-          .from(whisperSecrets)
-          .where(or(eq(whisperSecrets.sealed, false), eq(whisperSecrets.voiceFunded, false)))
-          .limit(200),
+        this.db.select().from(whisperSecrets).where(eq(whisperSecrets.sealed, false)).limit(200),
         this.db
           .select({ ask: whisperAsks, contractId: whisperSecrets.contractId })
           .from(whisperAsks)
           .innerJoin(whisperSecrets, eq(whisperSecrets.id, whisperAsks.secretId))
-          .where(
-            or(
-              inArray(whisperAsks.status, ["sending", "waiting"]),
-              and(eq(whisperAsks.status, "told"), eq(whisperAsks.voiceFunded, false)),
-            ),
-          )
+          .where(inArray(whisperAsks.status, ["sending", "waiting"]))
           .limit(200),
       ]);
       for (const secret of secrets) {
@@ -248,28 +352,18 @@ export class WhisperService {
 
   private async checkSecret(row: SecretRow) {
     const here = eq(whisperSecrets.id, row.id);
-    if (!row.sealed) {
-      const found = await new WhisperContract(row.contractId).secret(row.id);
-      if (!found) {
-        if (isOld(row.createdAt)) await this.db.delete(whisperSecrets).where(here);
-        return;
-      }
+    if (await new WhisperContract(row.contractId).secret(row.id)) {
       await this.db.update(whisperSecrets).set({ sealed: true }).where(here);
+    } else if (isOld(row.createdAt)) {
+      await this.db.delete(whisperSecrets).where(here);
     }
-    await this.fundVoice(row.voice);
-    await this.db.update(whisperSecrets).set({ voiceFunded: true }).where(here);
   }
 
   private async checkAsk(row: AskRow, contractId: string) {
     const here = and(eq(whisperAsks.secretId, row.secretId), eq(whisperAsks.buyer, row.buyer));
     const contract = new WhisperContract(contractId);
-    const knower = await contract.knower(row.secretId, row.buyer);
-    if (knower) {
-      if (row.status !== "told") {
-        await this.db.update(whisperAsks).set({ status: "told" }).where(here);
-      }
-      await this.fundVoice(knower.voice);
-      await this.db.update(whisperAsks).set({ voiceFunded: true }).where(here);
+    if (await contract.knower(row.secretId, row.buyer)) {
+      await this.setStatus(row, "told");
       return;
     }
     const [ledger, ask] = await Promise.all([
@@ -278,24 +372,13 @@ export class WhisperService {
     ]);
     if (!ask) {
       if (isOld(row.createdAt)) await this.db.delete(whisperAsks).where(here);
-      return;
-    }
-    if (ledger > ask.until) {
+    } else if (ledger > ask.until) {
+      await this.relayer.ensureInitialized(this.seededSlugs);
       await this.relayer.submitOperation(contract.refundOperation(row.secretId, row.buyer));
       await this.db.delete(whisperAsks).where(here);
     } else if (row.status === "sending") {
-      await this.db.update(whisperAsks).set({ status: "waiting" }).where(here);
+      await this.setStatus(row, "waiting", "sending");
     }
-  }
-
-  private async fundVoice(voice: string) {
-    const today = new Date().toISOString().slice(0, 10);
-    if (this.voicesToday.day !== today) Object.assign(this.voicesToday, { day: today, count: 0 });
-    if (this.voicesToday.count >= MAX_VOICES_PER_DAY) {
-      throw new Error("No more XLM for new voices today");
-    }
-    await this.relayer.fundNewAccount(voice, VOICE_XLM);
-    this.voicesToday.count += 1;
   }
 }
 

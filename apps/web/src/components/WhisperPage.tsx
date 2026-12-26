@@ -1,6 +1,6 @@
 import { atomicUnitsToUsdc, SECRET_LIMITS, usdcToAtomicUnits } from "@ink402/shared";
 import { buildWebAuthnSignatureScVal, PasskeySigner } from "@ink402/signers";
-import { type ListedSecret, Person, type Progress } from "@ink402/whisper";
+import { type Fees, type ListedSecret, Person, type Progress } from "@ink402/whisper";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
 import { hydrateWalletState, STORAGE_KEYS } from "../lib/wallet-storage.js";
@@ -76,21 +76,37 @@ function Secrets({ person }: { person: Person }) {
     queryFn: () => person.list(),
     refetchInterval: 10_000,
   });
-  const answers = useAnswers(person);
+  const fees = useQuery({
+    queryKey: ["whisper", "fees", person.wallet.address],
+    queryFn: () => person.fees(),
+    refetchInterval: 60_000,
+  });
+  const { count, isStuck, goOn } = useAnswers(person);
 
   return (
     <>
-      <SealForm person={person} />
+      <SealForm person={person} fees={fees.data} />
       <section className="flex flex-col gap-4">
         <h2 className="text-lg font-semibold text-slate-100">Secrets</h2>
         <p className="text-sm">
           Keep this page open to pass on the secrets you know. Passed on since you opened it:{" "}
-          {answers}
+          {count}
         </p>
-        <Problem error={list.error} />
+        {isStuck && (
+          <div role="alert" className="flex flex-col items-start gap-2 text-sm text-rose-400">
+            <p>
+              The server took your last answer, but it isn't on Stellar. Until it is, this page
+              doesn't pass on anything else. The server may be down, or it may be cheating.
+            </p>
+            <button type="button" className="underline" onClick={goOn}>
+              Go on anyway
+            </button>
+          </div>
+        )}
+        <Problem error={list.error ?? fees.error} />
         {list.data?.secrets.length === 0 && <p>Nobody has sealed a secret yet.</p>}
         {list.data?.secrets.map((secret) => (
-          <SecretCard key={secret.id} person={person} secret={secret} />
+          <SecretCard key={secret.id} person={person} secret={secret} fees={fees.data} />
         ))}
       </section>
     </>
@@ -98,27 +114,38 @@ function Secrets({ person }: { person: Person }) {
 }
 
 /** Answer buyers while this page is open. Only one tab does it at a time. */
-function useAnswers(person: Person): number {
+function useAnswers(person: Person) {
+  const queryClient = useQueryClient();
+  const queryKey = ["whisper", "answer", person.wallet.address];
   const [count, setCount] = useState(0);
-  useQuery({
-    queryKey: ["whisper", "answer", person.wallet.address],
+  const { data } = useQuery({
+    queryKey,
     refetchInterval: 5_000,
     refetchIntervalInBackground: true,
-    queryFn: () =>
-      navigator.locks.request("ink402-whisper-answer", { ifAvailable: true }, async (lock) => {
-        const results = lock ? await person.answerWaiting() : [];
-        for (const { error } of results) {
-          if (error) console.warn(`[whisper] Didn't pass a secret on: ${error}`);
-        }
-        const told = results.filter((result) => result.txHash).length;
-        if (told > 0) setCount((before) => before + told);
-        return results;
-      }),
+    queryFn: async () =>
+      await navigator.locks.request(
+        "ink402-whisper-answer",
+        { ifAvailable: true },
+        async (lock) => {
+          if (!lock) return { isStuck: false };
+          const results = await person.answerWaiting();
+          for (const { error } of results) {
+            if (error) console.warn(`[whisper] Didn't pass a secret on: ${error}`);
+          }
+          const told = results.filter((result) => !result.error).length;
+          if (told > 0) setCount((before) => before + told);
+          return { isStuck: (await person.undelivered()) !== null };
+        },
+      ),
   });
-  return count;
+  const goOn = () => {
+    person.forgetUndelivered();
+    void queryClient.invalidateQueries({ queryKey });
+  };
+  return { count, isStuck: data?.isStuck ?? false, goOn };
 }
 
-function SealForm({ person }: { person: Person }) {
+function SealForm({ person, fees }: { person: Person; fees: Fees | undefined }) {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
@@ -126,7 +153,8 @@ function SealForm({ person }: { person: Person }) {
   const seal = useMutation({
     mutationFn: () => {
       if (!/^\d{1,5}(\.\d{1,7})?$/.test(price)) throw new Error("Enter a price like 0.10");
-      return person.seal(title.trim(), text.trim(), BigInt(usdcToAtomicUnits(price)));
+      if (!fees) throw new Error("The fee isn't known yet");
+      return person.seal(title.trim(), text.trim(), BigInt(usdcToAtomicUnits(price)), fees);
     },
     onSuccess: () => {
       setTitle("");
@@ -174,16 +202,29 @@ function SealForm({ person }: { person: Person }) {
         />
       </label>
       <div>
-        <button type="submit" className={button} disabled={seal.isPending}>
-          {seal.isPending ? "Sealing" : "Seal for $0.02"}
+        <button type="submit" className={button} disabled={seal.isPending || !fees}>
+          {seal.isPending ? "Sealing" : fees ? `Seal for ${usd(fees.seal)}` : "Seal"}
         </button>
       </div>
+      {fees && fees.opening !== "0" && (
+        <p className="text-sm">
+          Your first payment includes {usd(fees.opening)} for opening your wallet, once.
+        </p>
+      )}
       <Problem error={seal.error} />
     </form>
   );
 }
 
-function SecretCard({ person, secret }: { person: Person; secret: ListedSecret }) {
+function SecretCard({
+  person,
+  secret,
+  fees,
+}: {
+  person: Person;
+  secret: ListedSecret;
+  fees: Fees | undefined;
+}) {
   const queryClient = useQueryClient();
   const queryKey = ["whisper", "progress", secret.id, person.wallet.address];
   const [wait, setWait] = useState(720);
@@ -199,8 +240,10 @@ function SecretCard({ person, secret }: { person: Person; secret: ListedSecret }
     staleTime: Number.POSITIVE_INFINITY,
   });
   const buy = useMutation({
-    mutationFn: () => person.buy(secret, wait),
-    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+    mutationFn: async () => {
+      if (fees) await person.buy(secret, wait, fees);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["whisper"] }),
   });
   const state = progress.data?.state;
 
@@ -218,13 +261,14 @@ function SecretCard({ person, secret }: { person: Person; secret: ListedSecret }
           <button
             type="button"
             className={button}
-            disabled={buy.isPending}
+            disabled={buy.isPending || !fees}
             onClick={() => buy.mutate()}
           >
-            {buy.isPending ? "Paying" : `Ask for $${atomicUnitsToUsdc(BigInt(secret.price))}`}
+            {buy.isPending ? "Paying" : `Ask for ${usd(secret.price)}`}
           </button>
+          {fees && <span className="text-sm">+ {usd(fees.ask)} network fee, not returned</span>}
           <label className="flex items-center gap-2 text-sm">
-            Money back after
+            Price back after
             <select
               className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1"
               value={wait}
@@ -249,7 +293,7 @@ function describe(progress: Progress): string {
     case "new":
       return "You don't know this one.";
     case "waiting":
-      return "Your money is waiting in the contract. Someone who knows the secret has to pass it on. If nobody does in time, you get it back.";
+      return "Your money is waiting in the contract. Someone who knows the secret has to pass it on. If nobody does in time, you get the price back.";
     case "overdue":
       return "Nobody answered in time. Your money is on its way back.";
     case "elsewhere":
@@ -260,6 +304,11 @@ function describe(progress: Progress): string {
         progress.heardFrom === 0 ? "the author" : `the ${ordinal(progress.heardFrom)}`
       }.`;
   }
+}
+
+/** From units of 0.0000001 USDC. */
+function usd(units: string): string {
+  return `$${atomicUnitsToUsdc(units)}`;
 }
 
 function ordinal(value: number): string {

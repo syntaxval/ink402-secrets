@@ -130,6 +130,8 @@ export const userProfiles = pgTable(
     attestationSignature: text("attestation_signature"),
     attestationStatus: text("attestation_status").default("unverified").notNull(),
     anchorTxHash: text("anchor_tx_hash"),
+    /** True once the owner has paid back what opening this wallet cost. */
+    openingPaid: boolean("opening_paid").default(false).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -154,15 +156,12 @@ export const whisperSecrets = pgTable("whisper_secrets", {
   contractId: text("contract_id").notNull(),
   title: text("title").notNull(),
   author: text("author").notNull(),
-  voice: text("voice").notNull(),
   /** In units of 0.0000001 USDC. */
   price: text("price").notNull(),
   /** The scrambled text, in hex. */
   box: text("box").notNull(),
   /** False until the server has seen the secret on Stellar. */
   sealed: boolean("sealed").default(false).notNull(),
-  /** True once the author's voice has the XLM it needs to answer buyers. */
-  voiceFunded: boolean("voice_funded").default(false).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -175,7 +174,6 @@ export const whisperAsks = pgTable(
       .references(() => whisperSecrets.id, { onDelete: "cascade" }),
     buyer: text("buyer").notNull(),
     status: text("status").notNull(),
-    voiceFunded: boolean("voice_funded").default(false).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [primaryKey({ columns: [table.secretId, table.buyer] })],

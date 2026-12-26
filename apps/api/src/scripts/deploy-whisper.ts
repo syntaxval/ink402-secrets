@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { POSTING_FEE_USDC, usdcToAtomicUnits } from "@ink402/shared";
 import { Asset, Networks } from "@stellar/stellar-sdk";
 import { PostgresStore } from "../store.js";
 import { WHISPER_CONTRACT_ROLE } from "../whisper.js";
@@ -17,21 +16,14 @@ const WASM = fileURLToPath(
 );
 
 const store = new PostgresStore();
-const [relayer, treasury] = await Promise.all([
-  store.getSystemAccount("relayer"),
-  store.getSystemAccount("treasury"),
-]);
-if (!relayer || !treasury) throw new Error("Run deploy-splitter.ts first");
+const relayer = await store.getSystemAccount("relayer");
+if (!relayer || !(await store.getSystemAccount("treasury")))
+  throw new Error("Run deploy-splitter.ts first");
 
 const token = new Asset("USDC", relayer.publicKey).contractId(Networks.TESTNET);
 const output = execFileSync(
   "stellar",
-  [
-    ...["contract", "deploy", "--wasm", WASM, "--network", "testnet"],
-    "--",
-    ...["--token", token, "--treasury", treasury.publicKey],
-    ...["--posting_fee", String(usdcToAtomicUnits(POSTING_FEE_USDC))],
-  ],
+  [...["contract", "deploy", "--wasm", WASM, "--network", "testnet"], "--", ...["--token", token]],
   // The key goes in through the environment, so other programs can't see it in the process list.
   { encoding: "utf8", env: { ...process.env, STELLAR_ACCOUNT: relayer.secretKey } },
 );

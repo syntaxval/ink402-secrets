@@ -1,6 +1,6 @@
 //! The whisper lock. Only people who know a secret can pass its key on, and they are paid for it.
 //!
-//! 1. `seal`: the author pays the posting fee and publishes a lock. The lock can check the key to
+//! 1. `seal`: the author publishes a lock. The lock can check the key to
 //!    the secret but can't produce it.
 //! 2. `ask`: a buyer pays the price into this contract and says how to wrap the key for them.
 //! 3. `tell`: someone who knows the secret sends the wrapped key. The contract checks that the
@@ -11,6 +11,9 @@
 //! the teller's browser. If the payment could still fail then, the buyer would get it for free.
 //!
 //! Nobody owns this contract. It has no admin, no upgrade and no way to take the money out.
+//!
+//! Someone has to pay Stellar's network fees. Authors and buyers can sign a small fee for whoever
+//! does that for them. The contract doesn't set it, and it is zero for people who pay themselves.
 //! `docs/whisper-lock.md` explains the mathematics.
 #![no_std]
 use soroban_sdk::{
@@ -70,7 +73,6 @@ pub struct Ask {
     pub check_key: BytesN<192>,
     /// b * G1. The teller uses it to wrap the key.
     pub wrap_key: BytesN<96>,
-    pub voice: Address,
     /// Paid by the buyer, held until `until`.
     pub paid: i128,
     /// The last ledger in which someone can tell them.
@@ -83,9 +85,6 @@ pub struct Knower {
     /// 0 for the author, 1 for the first buyer.
     pub number: u32,
     pub heard_from: u32,
-    /// The key this person's browser uses to pass the secret on without asking them each time.
-    /// It can't spend from their wallet.
-    pub voice: Address,
     /// The wrapped key and its hint, so the buyer can always read them from Stellar again.
     /// Empty for the author.
     pub parcel: Vec<BytesN<96>>,
@@ -108,16 +107,8 @@ pub struct Parcel {
 }
 
 #[contracttype]
-#[derive(Clone)]
-pub struct Terms {
-    pub token: Address,
-    pub treasury: Address,
-    pub posting_fee: i128,
-}
-
-#[contracttype]
 pub enum DataKey {
-    Terms,
+    Token,
     Secret(BytesN<32>),
     Person(BytesN<32>, Address),
 }
@@ -181,15 +172,9 @@ pub struct Ink402Whisper;
 
 #[contractimpl]
 impl Ink402Whisper {
-    /// These can never change. A new version is a new contract.
-    pub fn __constructor(env: Env, token: Address, treasury: Address, posting_fee: i128) {
-        assert!(posting_fee >= 0);
-        let terms = Terms {
-            token,
-            treasury,
-            posting_fee,
-        };
-        env.storage().instance().set(&DataKey::Terms, &terms);
+    /// The money it works with. This can never change. A new version is a new contract.
+    pub fn __constructor(env: Env, token: Address) {
+        env.storage().instance().set(&DataKey::Token, &token);
         env.storage().instance().extend_ttl(KEEP_FOR / 2, KEEP_FOR);
     }
 
@@ -200,7 +185,8 @@ impl Ink402Whisper {
         price: i128,
         lock: BytesN<192>,
         text_hash: BytesN<32>,
-        voice: Address,
+        helper: Address,
+        fee: i128,
     ) -> Result<(), WhisperError> {
         author.require_auth();
         if env.storage().persistent().has(&DataKey::Secret(id.clone())) {
@@ -217,7 +203,6 @@ impl Ink402Whisper {
             return Err(WhisperError::BadLock);
         }
 
-        let terms = terms(&env);
         let secret = Secret {
             author: author.clone(),
             price,
@@ -229,23 +214,17 @@ impl Ink402Whisper {
         let writer = Knower {
             number: 0,
             heard_from: 0,
-            voice,
             parcel: vec![&env],
         };
         let key = DataKey::Person(id.clone(), author.clone());
         save(&env, &key, &Person::Knows(writer));
-        if terms.posting_fee > 0 {
-            token::Client::new(&env, &terms.token).transfer(
-                &author,
-                &terms.treasury,
-                &terms.posting_fee,
-            );
-        }
+        pay_helper(&money(&env), &author, &helper, fee);
         Sealed { id, author, price }.publish(&env);
         Ok(())
     }
 
-    /// Pay the price into the contract. Returns the last ledger in which someone can answer.
+    /// Pay the price into the contract. Returns the last ledger in which someone can answer. The
+    /// price comes back if nobody does. The helper's fee doesn't, because the network fee is spent.
     /// It can't be cancelled early: a buyer who has seen the wrapped key could take the money
     /// back before the answer arrives.
     pub fn ask(
@@ -254,8 +233,9 @@ impl Ink402Whisper {
         buyer: Address,
         check_key: BytesN<192>,
         wrap_key: BytesN<96>,
-        voice: Address,
         wait: u32,
+        helper: Address,
+        fee: i128,
     ) -> Result<u32, WhisperError> {
         buyer.require_auth();
         let secret = load_secret(&env, &id)?;
@@ -271,22 +251,20 @@ impl Ink402Whisper {
         let ask = Ask {
             check_key,
             wrap_key,
-            voice,
             paid: secret.price,
             until,
         };
         let key = DataKey::Person(id.clone(), buyer.clone());
         save(&env, &key, &Person::Asks(ask));
-        token::Client::new(&env, &terms(&env).token).transfer(
-            &buyer,
-            env.current_contract_address(),
-            &secret.price,
-        );
+        let money = money(&env);
+        money.transfer(&buyer, env.current_contract_address(), &secret.price);
+        pay_helper(&money, &buyer, &helper, fee);
         Asked { id, buyer, until }.publish(&env);
         Ok(until)
     }
 
-    /// Hand the wrapped key to a waiting buyer. Returns the buyer's number.
+    /// Hand the wrapped key to a waiting buyer. Returns the buyer's number. The teller doesn't sign,
+    /// because only someone who knows the key can wrap it. Naming another teller only pays them.
     pub fn tell(
         env: Env,
         id: BytesN<32>,
@@ -297,7 +275,6 @@ impl Ink402Whisper {
         let Some(Person::Knows(from)) = load_person(&env, &id, &teller) else {
             return Err(WhisperError::TellerDoesNotKnow);
         };
-        from.voice.require_auth();
         let mut secret = load_secret(&env, &id)?;
         let Some(Person::Asks(ask)) = load_person(&env, &id, &buyer) else {
             return Err(WhisperError::NothingAsked);
@@ -316,13 +293,12 @@ impl Ink402Whisper {
         let knower = Knower {
             number,
             heard_from,
-            voice: ask.voice,
             parcel: vec![&env, parcel.key, parcel.hint],
         };
         let key = DataKey::Person(id.clone(), buyer.clone());
         save(&env, &key, &Person::Knows(knower));
 
-        let money = token::Client::new(&env, &terms(&env).token);
+        let money = money(&env);
         let me = env.current_contract_address();
         let tip = if teller == secret.author {
             0
@@ -355,11 +331,7 @@ impl Ink402Whisper {
         env.storage()
             .persistent()
             .remove(&DataKey::Person(id.clone(), buyer.clone()));
-        token::Client::new(&env, &terms(&env).token).transfer(
-            &env.current_contract_address(),
-            &buyer,
-            &ask.paid,
-        );
+        money(&env).transfer(&env.current_contract_address(), &buyer, &ask.paid);
         Refunded { id, buyer }.publish(&env);
         Ok(())
     }
@@ -382,8 +354,8 @@ impl Ink402Whisper {
         }
     }
 
-    pub fn terms(env: Env) -> Terms {
-        terms(&env)
+    pub fn token(env: Env) -> Address {
+        env.storage().instance().get(&DataKey::Token).unwrap()
     }
 }
 
@@ -413,9 +385,17 @@ fn opens(
     )
 }
 
-fn terms(env: &Env) -> Terms {
+fn money(env: &Env) -> token::Client<'_> {
     env.storage().instance().extend_ttl(KEEP_FOR / 2, KEEP_FOR);
-    env.storage().instance().get(&DataKey::Terms).unwrap()
+    let token = env.storage().instance().get(&DataKey::Token).unwrap();
+    token::Client::new(env, &token)
+}
+
+/// The payer signed both the helper and the fee.
+fn pay_helper(money: &token::Client, payer: &Address, helper: &Address, fee: i128) {
+    if fee != 0 {
+        money.transfer(payer, helper, &fee);
+    }
 }
 
 fn load_secret(env: &Env, id: &BytesN<32>) -> Result<Secret, WhisperError> {

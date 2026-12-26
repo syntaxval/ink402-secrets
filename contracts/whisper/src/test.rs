@@ -2,9 +2,9 @@ extern crate std;
 use super::*;
 use soroban_sdk::{
     crypto::bls12_381::Bls12381Fr as Fr,
-    testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
-    IntoVal, U256,
+    U256,
 };
 
 const PRICE: i128 = 1_000_000;
@@ -14,7 +14,7 @@ struct World {
     env: Env,
     app: Ink402WhisperClient<'static>,
     money: TokenClient<'static>,
-    treasury: Address,
+    helper: Address,
     author: Address,
     id: BytesN<32>,
     key: G1,
@@ -43,8 +43,8 @@ fn world() -> World {
     env.mock_all_auths();
     let issuer = env.register_stellar_asset_contract_v2(Address::generate(&env));
     let token = issuer.address();
-    let treasury = Address::generate(&env);
-    let contract = env.register(Ink402Whisper, (&token, &treasury, FEE));
+    let helper = Address::generate(&env);
+    let contract = env.register(Ink402Whisper, (&token,));
     let app = Ink402WhisperClient::new(&env, &contract);
     let author = Address::generate(&env);
     StellarAssetClient::new(&env, &token).mint(&author, &FEE);
@@ -60,13 +60,14 @@ fn world() -> World {
         &PRICE,
         &lock,
         &BytesN::from_array(&env, &[1; 32]),
-        &author,
+        &helper,
+        &FEE,
     );
     World {
         money: TokenClient::new(&env, &token),
         env,
         app,
-        treasury,
+        helper,
         author,
         id,
         key,
@@ -77,9 +78,10 @@ impl World {
     /// A buyer whose money is waiting. `b` is their private number.
     fn asks(&self, b: u32) -> Address {
         let buyer = Address::generate(&self.env);
-        StellarAssetClient::new(&self.env, &self.money.address).mint(&buyer, &PRICE);
+        StellarAssetClient::new(&self.env, &self.money.address).mint(&buyer, &(PRICE + FEE));
         let (check, wrap) = (g2(&self.env, b).to_bytes(), g1(&self.env, b).to_bytes());
-        self.app.ask(&self.id, &buyer, &check, &wrap, &buyer, &100);
+        self.app
+            .ask(&self.id, &buyer, &check, &wrap, &100, &self.helper, &FEE);
         buyer
     }
 
@@ -104,7 +106,7 @@ impl World {
 #[test]
 fn passes_a_secret_from_person_to_person() {
     let w = world();
-    assert_eq!(w.money.balance(&w.treasury), FEE);
+    assert_eq!(w.money.balance(&w.helper), FEE);
 
     let anna = w.asks(11);
     assert_eq!(w.money.balance(&w.app.address), PRICE);
@@ -161,25 +163,28 @@ fn refuses_wrong_keys_and_strangers() {
 }
 
 #[test]
-fn only_the_tellers_own_voice_can_tell() {
+fn the_payer_agrees_to_the_helper_and_the_fee() {
     let w = world();
-    let anna = w.asks(11);
-    let parcel = w.wrap(&w.key, 11, 5);
-    let thief = Address::generate(&w.env);
-    let signed_by = |who: &Address| {
-        w.env.mock_auths(&[MockAuth {
-            address: who,
-            invoke: &MockAuthInvoke {
-                contract: &w.app.address,
-                fn_name: "tell",
-                args: (&w.id, &anna, &w.author, &parcel).into_val(&w.env),
-                sub_invokes: &[],
-            },
-        }]);
-        w.app.try_tell(&w.id, &anna, &w.author, &parcel).is_ok()
+    let buyer = Address::generate(&w.env);
+    let (check, wrap) = (g2(&w.env, 11).to_bytes(), g1(&w.env, 11).to_bytes());
+    let ask = |fee: i128| {
+        w.app
+            .try_ask(&w.id, &buyer, &check, &wrap, &100, &w.helper, &fee)
+            .is_ok()
     };
-    assert!(!signed_by(&thief));
-    assert!(signed_by(&w.author));
+    StellarAssetClient::new(&w.env, &w.money.address).mint(&buyer, &PRICE);
+    // Without money for the fee, the price stays with the buyer too. A negative fee takes nothing.
+    assert!(!ask(FEE));
+    assert!(!ask(-1));
+    assert_eq!(w.money.balance(&buyer), PRICE);
+    assert_eq!(w.money.balance(&w.helper), FEE);
+
+    // Someone who pays the network themselves needs no helper.
+    assert!(ask(0));
+    let signed = w.env.auths();
+    assert_eq!(signed.len(), 1);
+    assert_eq!(signed[0].0, buyer);
+    assert_eq!(w.money.balance(&buyer), 0);
 }
 
 #[test]
@@ -199,6 +204,7 @@ fn gives_the_money_back_only_when_the_time_is_up() {
     assert_eq!(late, Err(Ok(WhisperError::TooLate)));
     w.app.refund(&w.id, &anna);
     assert_eq!(w.money.balance(&anna), PRICE);
+    assert_eq!(w.money.balance(&w.helper), 2 * FEE);
     assert_eq!(
         w.app.try_refund(&w.id, &anna),
         Err(Ok(WhisperError::NothingAsked))
@@ -210,8 +216,9 @@ fn gives_the_money_back_only_when_the_time_is_up() {
         &anna,
         &g2(&w.env, 13).to_bytes(),
         &g1(&w.env, 13).to_bytes(),
-        &anna,
         &100,
+        &w.helper,
+        &0,
     );
     w.app.tell(&w.id, &anna, &w.author, &w.wrap(&w.key, 13, 8));
     assert_eq!(
@@ -226,7 +233,8 @@ fn never_charges_twice() {
     let anna = w.asks(11);
     let ask = |who: &Address, wait: u32| {
         let (check, wrap) = (g2(&w.env, 11).to_bytes(), g1(&w.env, 11).to_bytes());
-        w.app.try_ask(&w.id, who, &check, &wrap, who, &wait)
+        w.app
+            .try_ask(&w.id, who, &check, &wrap, &wait, &w.helper, &0)
     };
     assert_eq!(ask(&anna, 100), Err(Ok(WhisperError::AlreadyAsked)));
     w.app.tell(&w.id, &anna, &w.author, &w.wrap(&w.key, 11, 5));
@@ -249,7 +257,7 @@ fn refuses_bad_seals() {
     let seal = |id: u8, price: i128, lock: BytesN<192>| {
         let id = BytesN::from_array(&w.env, &[id; 32]);
         w.app
-            .try_seal(&id, &w.author, &price, &lock, &hash, &w.author)
+            .try_seal(&id, &w.author, &price, &lock, &hash, &w.helper, &FEE)
     };
     let lock = g2(&w.env, 3).to_bytes();
     assert_eq!(
@@ -266,7 +274,7 @@ fn refuses_bad_seals() {
     infinity[0] = 0x40;
     let infinity = BytesN::from_array(&w.env, &infinity);
     assert_eq!(seal(8, PRICE, infinity), Err(Ok(WhisperError::BadLock)));
-    // The author has no money left for a second posting fee, so nothing is saved.
+    // The author has no money left for a second fee, so nothing is saved.
     assert!(seal(8, PRICE, lock).is_err());
     assert!(w
         .app

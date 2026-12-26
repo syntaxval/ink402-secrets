@@ -6,10 +6,11 @@ import {
   Person,
   sealText,
   signWithKeypair,
+  unwrap,
   WhisperContract,
   wrapFor,
 } from "@ink402/whisper";
-import { Keypair, Networks, rpc, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Account, Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
 
 /**
  * Try the whisper lock on Stellar testnet, with honest people and with cheats. It needs a running
@@ -75,7 +76,10 @@ const text = "I eat banana bread in the dark. 🍌";
 const start = await author.person.list();
 if (!start.contractId) throw new Error("Run deploy-whisper.ts first");
 const contract = new WhisperContract(start.contractId);
-const { treasury } = await contract.terms();
+const treasury = (await author.person.fees()).helper;
+const FEE = 200_000n; // $0.02
+/** The same for everyone here, because the server didn't open these wallets for them. */
+const FEES = await author.person.fees();
 
 /** USDC in units of 0.0000001. */
 async function balance(owner: string): Promise<bigint> {
@@ -105,12 +109,12 @@ async function checkMoved(name: string, before: bigint[], expected: bigint[]) {
 
 /** Ben seals a secret and goes offline, so nobody can answer Carl. */
 async function nobodyAnswers() {
-  const lonelyId = await ben.person.seal("Nobody will answer", "x", PRICE);
+  const lonelyId = await ben.person.seal("Nobody will answer", "x", PRICE, FEES);
   const lonely = (await carl.person.list()).secrets.find((secret) => secret.id === lonelyId);
   if (!lonely) throw new Error("Ben's secret isn't in the list");
   const carlHad = await balance(carl.wallet.address);
-  await carl.person.buy(lonely, SHORTEST_WAIT);
-  check("Carl's money waits in the contract", (await waitingMoney(carl, lonelyId)) === PRICE);
+  await carl.person.buy(lonely, SHORTEST_WAIT, FEES);
+  check("Carl's price waits in the contract", (await waitingMoney(carl, lonelyId)) === PRICE);
   await until("too little time left", async () => {
     const ask = await contract.asked(lonelyId, carl.wallet.address);
     return ask && ask.until - (await contract.latestLedger()) < MIN_LEDGERS_TO_ANSWER;
@@ -123,86 +127,85 @@ async function nobodyAnswers() {
   await until("Carl's refund", async () => !(await waitingMoney(carl, lonelyId)));
   const isBack = await until(
     "Carl's money",
-    async () => (await balance(carl.wallet.address)) === carlHad,
+    async () => (await balance(carl.wallet.address)) === carlHad - FEE,
   );
-  check("Carl gets everything back by itself", isBack);
+  check("Carl gets the price back by itself, but not the fee", isBack);
   const { state } = await carl.person.progress(lonelyId, contract.id);
   check("Carl can ask again", state === "new");
 }
 
 const treasuryHad = await balance(treasury);
 let before = await balances();
-const id = await author.person.seal("What I do at night", text, PRICE);
-await checkMoved("the author pays the posting fee", before, [-200_000n, 0n, 0n]);
-check("the treasury gets it", (await balance(treasury)) === treasuryHad + 200_000n);
+const id = await author.person.seal("What I do at night", text, PRICE, FEES);
+await checkMoved("the author pays the fee", before, [-FEE, 0n, 0n]);
+check("the treasury gets it", (await balance(treasury)) === treasuryHad + FEE);
 // This one takes about 3 minutes, so everything else happens at the same time.
 const benHad = await balance(ben.wallet.address);
 const refund = nobodyAnswers();
-await until("Ben's own posting fee", async () => (await balance(ben.wallet.address)) < benHad);
+await until("Ben's own fee", async () => (await balance(ben.wallet.address)) < benHad);
 const listed = (await anna.person.list()).secrets.find((secret) => secret.id === id);
 if (!listed) throw new Error("The secret isn't in the list");
 
 before = await balances();
-await anna.person.buy(listed, HOUR);
-await checkMoved("Anna pays", before, [0n, -PRICE, 0n]);
-check("her money waits in the contract", (await waitingMoney(anna, id)) === PRICE);
-await refuses("Anna can't pay twice", anna.person.buy(listed, HOUR), /already paid/);
-const hasAccount = (address: string) =>
-  contract.server.getAccount(address).then(
-    () => true,
-    () => false,
-  );
-await until("the author's voice", () => hasAccount(author.person.voice));
+await anna.person.buy(listed, HOUR, FEES);
+await checkMoved("Anna pays the price and the fee", before, [0n, -PRICE - FEE, 0n]);
+check("the price waits in the contract", (await waitingMoney(anna, id)) === PRICE);
+await refuses("Anna can't pay twice", anna.person.buy(listed, HOUR, FEES), /already paid/);
 const first = await until(
   "the author's answer",
   async () => (await author.person.answerWaiting())[0],
 );
-check("the author answers by itself", Boolean(first.txHash), first.error ?? first.txHash);
+check("the author answers by itself", !first.error, first.error);
 let progress = await anna.person.progress(id, contract.id);
 check(
   "Anna is number 1 and heard it from the author",
   progress.state === "known" && progress.number === 1 && progress.heardFrom === 0,
 );
 check("Anna reads it", (await anna.person.read(id)) === text);
-await checkMoved("the author gets all of it", before, [PRICE, -PRICE, 0n]);
+await checkMoved("the author gets all of it", before, [PRICE, -PRICE - FEE, 0n]);
 
 // Ben pays and the author stays offline from here on.
 before = await balances();
-await ben.person.buy(listed, HOUR);
-await until("Anna's voice", () => hasAccount(anna.person.voice));
+await ben.person.buy(listed, HOUR, FEES);
 const annaMemory = JSON.parse(anna.storage.getItem(`ink402_whisper_${anna.wallet.address}`) ?? "");
-const annaVoice = Keypair.fromSecret(annaMemory.voice);
 const annaKey: string = annaMemory.known[id].key;
 const [benAsk, junk] = await Promise.all([contract.asked(id, ben.wallet.address), sealText("x")]);
 if (!benAsk) throw new Error("Ben's money isn't in the contract");
-const tellBen = (voice: Keypair, teller: string, key: string) =>
-  contract.tell(voice, id, ben.wallet.address, teller, wrapFor(key, benAsk));
+async function tellBen(teller: string, parcel: { key: string; hint: string }) {
+  const response = await fetch(`${API}/api/whisper/answers`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, buyer: ben.wallet.address, teller, ...parcel }),
+  });
+  if (!response.ok) throw new Error(((await response.json()) as { error: string }).error);
+}
 await refuses(
   "Anna can't sell a wrong key",
-  tellBen(annaVoice, anna.wallet.address, junk.key),
-  /Contract, #12\)/,
+  tellBen(anna.wallet.address, wrapFor(junk.key, benAsk)),
+  /key is wrong/,
 );
-await refuses(
-  "Carl can't answer without having bought it, even with a leaked key",
-  tellBen(annaVoice, carl.wallet.address, annaKey),
-  /Contract, #11\)/,
-);
-await refuses(
-  "nobody can answer in the author's name",
-  tellBen(annaVoice, author.wallet.address, annaKey),
-  // Trying it out doesn't check who signed. Stellar itself does.
-  /FAILED/,
-);
-const wrongBuyer = wrapFor(annaKey, createBuyerKeys());
 await refuses(
   "Anna can't send Ben something he can't open",
-  contract.tell(annaVoice, id, ben.wallet.address, anna.wallet.address, wrongBuyer),
-  /Contract, #12\)/,
+  tellBen(anna.wallet.address, wrapFor(annaKey, createBuyerKeys())),
+  /key is wrong/,
 );
-const refundEarly = new TransactionBuilder(
-  await contract.server.getAccount(annaVoice.publicKey()),
-  { fee: "100", networkPassphrase: Networks.TESTNET },
-)
+await refuses(
+  "Carl can't earn with a leaked key, without having bought it",
+  tellBen(carl.wallet.address, wrapFor(annaKey, benAsk)),
+  /doesn't know the secret/,
+);
+await refuses(
+  "a wrapped key only works for Ben",
+  Promise.resolve().then(() =>
+    unwrap(id, junk.lock, wrapFor(annaKey, benAsk), createBuyerKeys().privateNumber),
+  ),
+  /doesn't fit/,
+);
+const nobody = new Account(Keypair.random().publicKey(), "0");
+const refundEarly = new TransactionBuilder(nobody, {
+  fee: "100",
+  networkPassphrase: Networks.TESTNET,
+})
   .addOperation(contract.refundOperation(id, ben.wallet.address))
   .setTimeout(60)
   .build();
@@ -210,6 +213,16 @@ await refuses(
   "nobody can take Ben's money back early",
   contract.server.prepareTransaction(refundEarly),
   /Contract, #10\)/,
+);
+await refuses(
+  "nobody gets around the fee",
+  carl.person.buy(listed, HOUR, { ...FEES, ask: "0" }),
+  /fee has changed/,
+);
+await refuses(
+  "nobody pays the fee to themselves",
+  carl.person.buy(listed, HOUR, { ...FEES, helper: carl.wallet.address }),
+  /fee has changed/,
 );
 
 // A dishonest server.
@@ -224,43 +237,50 @@ lie = { "/api/whisper/waiting": { waiting: [{ id, buyer: carl.wallet.address }] 
 const [tricked] = await new Person(anna.wallet, anna.storage, liarUrl).answerWaiting();
 check(
   "Anna ignores a buyer the server made up",
-  !tricked?.txHash && /hasn't paid/.test(tricked?.error ?? ""),
+  /hasn't paid/.test(tricked?.error ?? ""),
   tricked?.error,
 );
 const carlOnLiar = new Person(carl.wallet, createStorage(), liarUrl);
 const realBox = (await (await fetch(`${API}/api/whisper/secrets/${id}`)).json()) as { box: string };
 lie = { "/api/whisper/secrets/": { box: junk.box } };
-await refuses("Carl won't pay for a swapped text", carlOnLiar.buy(listed, HOUR), /was changed/);
+await refuses(
+  "Carl won't pay for a swapped text",
+  carlOnLiar.buy(listed, HOUR, FEES),
+  /was changed/,
+);
 lie = { "/api/whisper/secrets/": realBox };
 await refuses(
   "Carl won't pay a price that isn't on Stellar",
-  carlOnLiar.buy({ ...listed, price: "5" }, HOUR),
+  carlOnLiar.buy({ ...listed, price: "5" }, HOUR, FEES),
   /price shown is wrong/,
+);
+// It takes Anna's answer for Ben and keeps it.
+lie = { "/api/whisper/answers": {} };
+const copy = createStorage();
+const memoryName = `ink402_whisper_${anna.wallet.address}`;
+copy.setItem(memoryName, anna.storage.getItem(memoryName) ?? "");
+const annaOnLiar = new Person(anna.wallet, copy, liarUrl);
+await refuses(
+  "Anna notices that the server kept her answer",
+  annaOnLiar.answer(id, ben.wallet.address),
+  /isn't on Stellar yet/,
+);
+await refuses(
+  "and then answers nobody else",
+  annaOnLiar.answer(id, carl.wallet.address),
+  /hasn't delivered/,
 );
 liar.close();
 
 const second = await until("Anna's answer", async () => (await anna.person.answerWaiting())[0]);
-check(
-  "Anna tells Ben, the author is offline",
-  Boolean(second.txHash),
-  second.error ?? second.txHash,
-);
+check("Anna tells Ben, the author is offline", !second.error, second.error);
 progress = await ben.person.progress(id, contract.id);
 check(
   "Ben is number 2 and heard it from number 1",
   progress.state === "known" && progress.number === 2 && progress.heardFrom === 1,
 );
 check("Ben reads it", (await ben.person.read(id)) === text);
-await checkMoved("the author gets 90%, Anna 10%", before, [900_000n, 100_000n, -PRICE]);
-if (second.txHash) {
-  const sent = await contract.server.getTransaction(second.txHash);
-  if (sent.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-    console.log(
-      `     network fee for Anna's answer: ${Number(sent.resultXdr.feeCharged) / 1e7} XLM`,
-    );
-  }
-}
-
+await checkMoved("the author gets 90%, Anna 10%", before, [900_000n, 100_000n, -PRICE - FEE]);
 await refund;
 console.log(failures === 0 ? "\nAll passed" : `\n${failures} failed`);
 process.exit(failures === 0 ? 0 : 1);

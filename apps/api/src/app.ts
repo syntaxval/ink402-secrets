@@ -165,6 +165,7 @@ export function createApp(options: CreateAppOptions = {}) {
   app.on("POST", "/api/items/:slug/publish", limitRequests({ max: 60, windowMs: HOUR }));
   app.on("POST", "/api/whisper/secrets", limitRequests({ max: 20, windowMs: HOUR, totalMax: 500 }));
   app.on("POST", "/api/whisper/asks", limitRequests({ max: 60, windowMs: HOUR, totalMax: 1000 }));
+  app.on("POST", "/api/whisper/answers", limitRequests({ max: 120, windowMs: MINUTE }));
   app.on("GET", "/api/whisper/*", limitRequests({ max: 240, windowMs: MINUTE }));
   const postsPerWallet = new RateLimiter(10, HOUR);
 

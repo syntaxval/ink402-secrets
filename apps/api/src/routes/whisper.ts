@@ -3,6 +3,8 @@ import { checkSecretText } from "../lib/secret-text.js";
 import { WhisperRequestError, type WhisperService } from "../whisper.js";
 
 const ADDRESS = /^[CG][A-Z2-7]{55}$/;
+const SECRET_ID = /^[0-9a-f]{64}$/;
+const POINT = /^[0-9a-f]{192}$/;
 const MAX_AUTHORIZATION_CHARS = 16 * 1024;
 
 async function readFields<K extends string>(c: Context, names: K[]): Promise<Record<K, string>> {
@@ -32,11 +34,28 @@ export function createWhisperRouter(service: WhisperService | null) {
   if (!service) return router;
 
   router.get("/secrets/:id", async (c) => {
-    const box = await service.box(c.req.param("id"));
-    return box ? c.json({ box }) : c.json({ error: "There is no such secret" }, 404);
+    const secret = await service.find(c.req.param("id"));
+    return secret ? c.json({ box: secret.box }) : c.json({ error: "There is no such secret" }, 404);
   });
 
   router.get("/waiting", async (c) => c.json({ waiting: await service.waiting() }));
+
+  router.get("/fees/:wallet", async (c) => {
+    const wallet = c.req.param("wallet");
+    requireAddress(wallet);
+    c.header("Cache-Control", "no-store");
+    return c.json(await service.fees(wallet));
+  });
+
+  router.post("/answers", async (c) => {
+    const body = await readFields(c, ["id", "buyer", "teller", "key", "hint"]);
+    requireAddress(body.buyer);
+    requireAddress(body.teller);
+    if (!SECRET_ID.test(body.id) || !POINT.test(body.key) || !POINT.test(body.hint)) {
+      throw new WhisperRequestError("This answer can't be read");
+    }
+    return c.json(await service.answer(body), 201);
+  });
 
   router.post("/secrets", async (c) => {
     const body = await readFields(c, ["author", "title", "box", "authorization"]);

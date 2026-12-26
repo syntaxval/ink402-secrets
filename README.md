@@ -57,6 +57,7 @@ Testnet only for now. The contracts still have known problems and nobody outside
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `WEBAUTHN_RP_ID`     | Your domain, for example `secrets.example`. Sign-in messages name it, so set it before anyone else uses the server.                            |
 | `ENTITLEMENT_SECRET` | A long random value. Without it, proofs of purchase stop working when the server restarts, and buyers have to sign in again.                   |
+| `INK402_XLM_USD`     | The price of 1 XLM in dollars, for working out network fees. Without it, the server reads the price from Stellar's exchange.                   |
 | `INK402_TRUST_PROXY` | Set to `1` only if a proxy you control adds the last `X-Forwarded-For` entry. Request limits then count the real visitor instead of the proxy. |
 
 After pulling changes, run `pnpm --filter @ink402/api exec drizzle-kit push` to update the database.
@@ -66,7 +67,7 @@ After pulling changes, run `pnpm --filter @ink402/api exec drizzle-kit push` to 
 The server creates two wallets on its first start and when you deploy the splitter.
 
 - The **relayer** pays the network fees, so users don't need XLM. The server needs its key to do that.
-- The **treasury** receives the 2% sale fee and the $0.02 posting fee. The server only needs its address.
+- The **treasury** receives the 2% sale fee and the $0.02 posting fee. On the whisper test page it receives the network fees that authors and buyers pay. The server only needs its address.
 
 Their keys are locked before they go into the database. The lock key is in `INK402_LOCK_KEY` (64 hex characters) or, without that, in `~/.ink402-secrets/lock-key`, which the server creates. Back it up, and don't store it next to database backups. Without it, nobody can open the wallets again. `INK402_LOCK_KEY_FILE` changes where the file is.
 

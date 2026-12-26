@@ -1,5 +1,4 @@
-import { Keypair } from "@stellar/stellar-sdk";
-import { type SignHash, WhisperContract } from "./contract.js";
+import { type HelperFee, type SignHash, WhisperContract } from "./contract.js";
 import {
   type BuyerKeys,
   createBuyerKeys,
@@ -33,6 +32,15 @@ export interface ListedSecret {
   price: string;
 }
 
+/** What the server asks for sending a transaction, in units of 0.0000001 USDC. */
+export interface Fees {
+  helper: string;
+  seal: string;
+  ask: string;
+  /** Already part of both. It covers the opening of this wallet, and is 0 once that is paid. */
+  opening: string;
+}
+
 export interface WaitingBuyer {
   id: string;
   buyer: string;
@@ -55,11 +63,16 @@ interface Bought {
   keys: BuyerKeys;
 }
 
+/** An answer the server took but that wasn't on Stellar yet when we last looked. */
+interface Handed extends WaitingBuyer {
+  contractId: string;
+  until: number;
+}
+
 interface Memory {
-  /** The key that answers buyers. It can't spend from the wallet. */
-  voice: string;
   known: Record<string, Known>;
   bought: Record<string, Bought>;
+  handed: Handed | null;
 }
 
 export type Progress =
@@ -80,15 +93,16 @@ export class Person {
     private readonly apiUrl = "",
   ) {}
 
-  get voice(): string {
-    return Keypair.fromSecret(this.memory().voice).publicKey();
-  }
-
   async list(): Promise<{ contractId: string | null; secrets: ListedSecret[] }> {
     return this.api("GET", "/api/whisper/secrets");
   }
 
-  async seal(title: string, text: string, price: bigint): Promise<string> {
+  async fees(): Promise<Fees> {
+    return this.api("GET", `/api/whisper/fees/${this.wallet.address}`);
+  }
+
+  /** `fees` must be what the person saw, because that is what they agree to. */
+  async seal(title: string, text: string, price: bigint, fees: Fees): Promise<string> {
     const { contractId } = await this.list();
     if (!contractId) throw new Error("The whisper contract isn't deployed yet");
     const sealed = await sealText(text);
@@ -97,7 +111,7 @@ export class Person {
       this.wallet.sign,
       sealed,
       price,
-      this.voice,
+      feeFor(fees, "seal"),
     );
     // Save the key first. If this page closes now, nobody else has it.
     const { id, key, box } = sealed;
@@ -114,7 +128,7 @@ export class Person {
   }
 
   /** Pay for a secret. The money waits in the contract until someone passes the key on. */
-  async buy(listed: ListedSecret, waitLedgers: number): Promise<void> {
+  async buy(listed: ListedSecret, waitLedgers: number, fees: Fees): Promise<void> {
     const { id, contractId, title } = listed;
     const contract = new WhisperContract(contractId);
     const [secret, { box }, progress] = await Promise.all([
@@ -138,8 +152,8 @@ export class Person {
       id,
       price: secret.price,
       keys,
-      voice: this.voice,
       wait: waitLedgers,
+      fee: feeFor(fees, "ask"),
     });
     await this.api("POST", "/api/whisper/asks", { buyer: this.wallet.address, authorization });
   }
@@ -169,41 +183,67 @@ export class Person {
   }
 
   /** Answer everyone who is waiting for a secret this device knows. */
-  async answerWaiting(): Promise<Array<WaitingBuyer & { txHash?: string; error?: string }>> {
-    const memory = this.memory();
-    if (Object.keys(memory.known).length === 0) return [];
+  async answerWaiting(): Promise<Array<WaitingBuyer & { error?: string }>> {
+    const { known, handed } = this.memory();
+    if (Object.keys(known).length === 0) return [];
     const { waiting } = await this.api<{ waiting: WaitingBuyer[] }>("GET", "/api/whisper/waiting");
+    const mine = waiting.filter(({ id, buyer }) => known[id] && buyer !== this.wallet.address);
+    // An answer that is still on its way comes first, because it holds up the others.
+    const isHanded = (one: WaitingBuyer) => one.id === handed?.id && one.buyer === handed.buyer;
+    mine.sort((a, b) => Number(isHanded(b)) - Number(isHanded(a)));
     const results = [];
-    for (const { id, buyer } of waiting) {
-      if (!memory.known[id] || buyer === this.wallet.address) continue;
-      try {
-        results.push({ id, buyer, txHash: (await this.answer(id, buyer)).txHash });
-      } catch (err) {
-        results.push({ id, buyer, error: err instanceof Error ? err.message : String(err) });
-      }
+    for (const { id, buyer } of mine) {
+      const error = await this.answer(id, buyer).then(
+        () => undefined,
+        (err: unknown) => (err instanceof Error ? err.message : String(err)),
+      );
+      results.push({ id, buyer, ...(error ? { error } : {}) });
     }
     return results;
   }
 
   /** The server only tells us who is waiting. This checks on Stellar that they really paid. */
-  async answer(id: string, buyer: string): Promise<{ txHash: string; fee: bigint }> {
-    const memory = this.memory();
-    const known = memory.known[id];
+  async answer(id: string, buyer: string): Promise<void> {
+    const known = this.memory().known[id];
     if (!known) throw new Error("This device doesn't have the key");
-    const contract = new WhisperContract(known.contractId);
-    const voice = Keypair.fromSecret(memory.voice);
-    const [me, ask, ledger] = await Promise.all([
-      contract.knower(id, this.wallet.address),
+    const { contractId } = known;
+    const contract = new WhisperContract(contractId);
+    const [handed, ask, ledger] = await Promise.all([
+      this.undelivered(),
       contract.asked(id, buyer),
       contract.latestLedger(),
     ]);
-    // The contract would refuse the answer, but only after the buyer could read it.
-    if (me?.voice !== voice.publicKey())
-      throw new Error("This device can't answer for this wallet");
+    if (handed && (handed.id !== id || handed.buyer !== buyer || handed.until !== ask?.until)) {
+      throw new Error("The server hasn't delivered the last answer");
+    }
     if (!ask) throw new Error("This buyer hasn't paid");
     if (ask.until - ledger < MIN_LEDGERS_TO_ANSWER) throw new Error("There's too little time left");
-    const parcel = wrapFor(known.key, ask);
-    return contract.tell(voice, id, buyer, this.wallet.address, parcel);
+    const { key, hint } = wrapFor(known.key, ask);
+    // The server could keep the answer to itself, let the buyer read it and return the money. So
+    // note this down first, and answer nobody else until this answer is on Stellar.
+    this.remember((memory) => {
+      memory.handed = { id, buyer, contractId, until: ask.until };
+    });
+    const teller = this.wallet.address;
+    await this.api("POST", "/api/whisper/answers", { id, buyer, teller, key, hint });
+    if (await this.undelivered()) throw new Error("The answer isn't on Stellar yet");
+  }
+
+  /** The last answer the server took, if Stellar doesn't have it. */
+  async undelivered(): Promise<Handed | null> {
+    const { handed } = this.memory();
+    if (!handed) return null;
+    const { id, buyer, contractId } = handed;
+    if (!(await new WhisperContract(contractId).knower(id, buyer))) return handed;
+    this.forgetUndelivered();
+    return null;
+  }
+
+  /** Go on answering, for when the server was only down for a while. */
+  forgetUndelivered() {
+    this.remember((memory) => {
+      memory.handed = null;
+    });
   }
 
   private openParcel(
@@ -229,9 +269,7 @@ export class Person {
   private memory(): Memory {
     const saved = this.storage.getItem(this.storageKey);
     if (saved) return JSON.parse(saved) as Memory;
-    const fresh: Memory = { voice: Keypair.random().secret(), known: {}, bought: {} };
-    this.storage.setItem(this.storageKey, JSON.stringify(fresh));
-    return fresh;
+    return { known: {}, bought: {}, handed: null };
   }
 
   private remember(change: (memory: Memory) => void) {
@@ -252,4 +290,8 @@ export class Person {
       throw new Error(json.error ?? `The server didn't answer (${response.status})`);
     return json;
   }
+}
+
+function feeFor(fees: Fees, action: "seal" | "ask"): HelperFee {
+  return { helper: fees.helper, amount: BigInt(fees[action]) };
 }
