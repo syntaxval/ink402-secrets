@@ -7,32 +7,10 @@ export type MediaKind = z.infer<typeof MediaKindSchema>;
 export const AccessModeSchema = z.enum(["unlock_once", "pay_per_call"]);
 export type AccessMode = z.infer<typeof AccessModeSchema>;
 
-export const PricingRuleSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("fixed"),
-    priceUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/, "Invalid USDC amount"),
-  }),
-  z.object({
-    type: z.literal("dutch"),
-    startPriceUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/),
-    floorPriceUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/),
-    dropPerHourUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/),
-    intervalSeconds: z.number().int().positive().optional(),
-    startedAtIso: z.string().datetime(),
-  }),
-  z.object({
-    type: z.literal("pwyw"),
-    minPriceUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/, "Invalid minimum USDC amount"),
-    suggestedPriceUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/, "Invalid suggested USDC amount"),
-  }),
-  z.object({
-    type: z.literal("english_auction"),
-    reservePriceUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/, "Invalid reserve USDC amount"),
-    minIncrementUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/, "Invalid increment USDC amount"),
-    endsAtIso: z.string().datetime(),
-    auctionContractId: z.string().optional(),
-  }),
-]);
+export const PricingRuleSchema = z.object({
+  type: z.literal("fixed"),
+  priceUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/, "Invalid USDC amount"),
+});
 export type PricingRule = z.infer<typeof PricingRuleSchema>;
 
 export const CatalogItemPreviewSchema = z.object({
@@ -187,29 +165,8 @@ export function atomicUnitsToUsdc(units: bigint | string): string {
 }
 
 /**
- * Compute current USDC price for either fixed or Dutch-auction pricing rules.
+ * Normalize an item's fixed USDC price for display and settlement.
  */
-export function calculateCurrentPriceUsdc(rule: PricingRule, now: Date = new Date()): string {
-  if (rule.type === "fixed") {
-    return atomicUnitsToUsdc(usdcToAtomicUnits(rule.priceUsdc));
-  }
-  if (rule.type === "pwyw") {
-    return atomicUnitsToUsdc(usdcToAtomicUnits(rule.minPriceUsdc));
-  }
-  if (rule.type === "english_auction") {
-    return atomicUnitsToUsdc(usdcToAtomicUnits(rule.reservePriceUsdc));
-  }
-
-  const startUnits = BigInt(usdcToAtomicUnits(rule.startPriceUsdc));
-  const floorUnits = BigInt(usdcToAtomicUnits(rule.floorPriceUsdc));
-  const dropPerIntervalUnits = BigInt(usdcToAtomicUnits(rule.dropPerHourUsdc));
-  const intervalMs = (rule.intervalSeconds ?? 3600) * 1000;
-
-  const elapsedMs = Math.max(0, now.getTime() - new Date(rule.startedAtIso).getTime());
-  const elapsedSteps = BigInt(Math.floor(elapsedMs / intervalMs));
-  const totalDrop = elapsedSteps * dropPerIntervalUnits;
-  const current = startUnits > totalDrop ? startUnits - totalDrop : 0n;
-  const clamped = current < floorUnits ? floorUnits : current;
-
-  return atomicUnitsToUsdc(clamped);
+export function calculateCurrentPriceUsdc(rule: PricingRule): string {
+  return atomicUnitsToUsdc(usdcToAtomicUnits(rule.priceUsdc));
 }

@@ -20,19 +20,4 @@ describe("calculateCurrentPriceUsdc", () => {
   it("returns normalized price for fixed pricing", () => {
     expect(calculateCurrentPriceUsdc({ type: "fixed", priceUsdc: "0.5" })).toBe("0.50");
   });
-
-  it("decays hourly for Dutch auctions and respects floor price", () => {
-    const startedAtIso = "2026-12-04T12:00:00.000Z";
-    const rule = {
-      type: "dutch" as const,
-      startPriceUsdc: "10.00",
-      floorPriceUsdc: "1.00",
-      dropPerHourUsdc: "2.00",
-      startedAtIso,
-    };
-
-    expect(calculateCurrentPriceUsdc(rule, new Date("2026-12-04T12:30:00.000Z"))).toBe("10.00");
-    expect(calculateCurrentPriceUsdc(rule, new Date("2026-12-04T14:00:00.000Z"))).toBe("6.00");
-    expect(calculateCurrentPriceUsdc(rule, new Date("2026-12-04T23:00:00.000Z"))).toBe("1.00");
-  });
 });

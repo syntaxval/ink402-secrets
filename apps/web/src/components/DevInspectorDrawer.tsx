@@ -1,8 +1,7 @@
-import { Bot, ExternalLink, Fingerprint, Gavel, Layers, Terminal, Trash2, X } from "lucide-react";
+import { Bot, ExternalLink, Fingerprint, Layers, Terminal, Trash2, X } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import type {
   ActivatedAgentSession,
-  EnglishAuctionState,
   HttpTraceEntry,
   PasskeyWalletState,
   SplitterStatus,
@@ -16,7 +15,6 @@ export interface DevInspectorDrawerProps {
   splitterData?: SplitterStatus;
   passkeyWallet: PasskeyWalletState | null;
   agentSession: ActivatedAgentSession | null;
-  auctionMap: Record<string, EnglishAuctionState>;
 }
 
 function shortId(id: string): string {
@@ -31,7 +29,6 @@ export function DevInspectorDrawer({
   splitterData,
   passkeyWallet,
   agentSession,
-  auctionMap,
 }: DevInspectorDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
@@ -52,14 +49,6 @@ export function DevInspectorDrawer({
     splitter?.budgetVaultExplorerUrl ??
     (budgetVaultId ? `https://stellar.expert/explorer/testnet/contract/${budgetVaultId}` : null);
 
-  const firstAuction = Object.values(auctionMap)[0];
-  const auctionContractId = splitter?.auctionContractId ?? firstAuction?.contractId ?? null;
-  const auctionUrl =
-    splitter?.auctionExplorerUrl ??
-    (auctionContractId
-      ? `https://stellar.expert/explorer/testnet/contract/${auctionContractId}`
-      : null);
-
   return (
     <dialog
       ref={dialogRef}
@@ -78,7 +67,7 @@ export function DevInspectorDrawer({
                 Developer Inspector · HTTP 402 &amp; Soroban Contracts
               </h2>
               <p className="text-[11px] text-slate-400">
-                Non-blocking drawer — keep unlocking or bidding above while traces stream in
+                Non-blocking drawer — keep unlocking above while traces stream in
               </p>
             </div>
           </div>
@@ -108,8 +97,8 @@ export function DevInspectorDrawer({
           </div>
         </div>
 
-        {/* Soroban Contracts Strip (4 Contracts) */}
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Soroban Contracts Strip (3 Contracts) */}
+        <div className="mt-3 grid gap-2 sm:grid-cols-3">
           {/* 1. Ink402Splitter */}
           <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-900/70 px-3 py-2">
             <div className="min-w-0">
@@ -182,30 +171,6 @@ export function DevInspectorDrawer({
                 rel="noreferrer"
                 title={`View Ink402BudgetVault (${budgetVaultId}) on Stellar Expert`}
                 className="shrink-0 rounded-md p-1 text-slate-400 transition hover:bg-slate-800 hover:text-sky-300"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
-          </div>
-
-          {/* 4. Ink402EnglishAuction */}
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-900/70 px-3 py-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-200">
-                <Gavel className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                <span className="truncate">Ink402EnglishAuction</span>
-              </div>
-              <div className="truncate font-mono text-[10px] text-slate-400">
-                {auctionContractId ? shortId(auctionContractId) : "Testnet only"}
-              </div>
-            </div>
-            {auctionUrl && (
-              <a
-                href={auctionUrl}
-                target="_blank"
-                rel="noreferrer"
-                title={`View Ink402EnglishAuction (${auctionContractId}) on Stellar Expert`}
-                className="shrink-0 rounded-md p-1 text-slate-400 transition hover:bg-slate-800 hover:text-emerald-300"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>

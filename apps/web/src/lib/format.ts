@@ -3,15 +3,7 @@ import type { UnlockResult } from "./x402-client.js";
 
 export type WalletMode = "passkey" | "ledger" | "agent";
 
-export type CategoryFilter =
-  | "all"
-  | "owned"
-  | "photo"
-  | "video"
-  | "audio"
-  | "writing"
-  | "api"
-  | "auction";
+export type CategoryFilter = "all" | "owned" | "photo" | "video" | "audio" | "writing" | "api";
 
 export type StudioSection = "publish" | "manage" | "verify";
 
@@ -46,12 +38,6 @@ export function getEffectiveTipUsdc(
     const trimmed = manual.trim();
     if (!trimmed || !/^\d+(\.\d{1,7})?$/.test(trimmed)) return "0";
     return Number(trimmed) > 0 ? trimmed : "0";
-  }
-  if (item.pricing.type === "pwyw") {
-    const diff = Number(item.pricing.suggestedPriceUsdc) - Number(item.pricing.minPriceUsdc);
-    if (Number.isFinite(diff) && diff > 0) {
-      return diff.toFixed(2);
-    }
   }
   return "0";
 }

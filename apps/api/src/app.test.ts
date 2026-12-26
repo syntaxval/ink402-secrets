@@ -101,7 +101,7 @@ describe("ink402 x402 API flow", () => {
     expect(verified.autograph.buyerAddress).toBe(demo.address);
   });
 
-  it("allows creators to publish a new paywalled item with Dutch auction pricing", async () => {
+  it("allows creators to publish a new paywalled item at a fixed price", async () => {
     const app = createApp({ mode: "simulated" });
     const form = new FormData();
     form.append("title", "Secret Sourdough Crumb Formula");
@@ -109,10 +109,7 @@ describe("ink402 x402 API flow", () => {
     form.append("summary", "High-hydration country loaf guide.");
     form.append("kind", "recipe");
     form.append("accessMode", "unlock_once");
-    form.append("pricingType", "dutch");
     form.append("priceUsdc", "2.00");
-    form.append("floorPriceUsdc", "0.50");
-    form.append("dropPerHourUsdc", "0.25");
     form.append("contentText", "# Sourdough\n80% hydration, 18h cold proof.");
 
     const createRes = await app.request("/api/items", {

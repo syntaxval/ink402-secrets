@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
-  Ban,
   ExternalLink,
   Eye,
   Layers,
@@ -15,7 +14,6 @@ import { type FormEvent, useEffect, useState } from "react";
 import { formatUsd, type StudioSection } from "../lib/format.js";
 import {
   type AutographVerifyResult,
-  cancelEnglishAuctionApi,
   fetchStudioItems,
   type HttpTraceEntry,
   publishCreatorItem,
@@ -46,31 +44,6 @@ export function CreatorStudio({
 }: CreatorStudioProps) {
   const queryClient = useQueryClient();
 
-  const [confirmCancelSlug, setConfirmCancelSlug] = useState<string | null>(null);
-  const cancelAuctionMutation = useMutation({
-    mutationFn: (slug: string) => cancelEnglishAuctionApi(slug),
-    onSuccess: (res, slug) => {
-      onError(null);
-      setConfirmCancelSlug(null);
-      void queryClient.invalidateQueries({ queryKey: ["studio-items"] });
-      void queryClient.invalidateQueries({ queryKey: ["catalog"] });
-      onPublished({
-        id: crypto.randomUUID(),
-        timestamp: new Date().toLocaleTimeString(),
-        step: `POST /api/auctions/${slug}/cancel`,
-        status: 200,
-        summary: res.cancelled.refundedBidder
-          ? `Auction cancelled & refunded ${res.cancelled.refundedAmountUsdc} USDC to ${res.cancelled.refundedBidder.slice(0, 8)}…`
-          : "Auction cancelled (no active bids to refund) and unpublished.",
-        explorerUrl: res.cancelled.explorerUrl,
-      });
-    },
-    onError: (err) => {
-      setConfirmCancelSlug(null);
-      onError(err.message);
-    },
-  });
-
   // Manage Drops inline edit state
   const [editingSlug, setEditingSlug] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -95,16 +68,7 @@ export function CreatorStudio({
     "photo",
   );
   const [accessMode, setAccessMode] = useState<"unlock_once" | "pay_per_call">("unlock_once");
-  const [pricingType, setPricingType] = useState<"fixed" | "dutch" | "pwyw" | "english_auction">(
-    "fixed",
-  );
   const [priceUsdc, setPriceUsdc] = useState("0.25");
-  const [suggestedPriceUsdc, setSuggestedPriceUsdc] = useState("1.00");
-  const [floorPriceUsdc, setFloorPriceUsdc] = useState("0.05");
-  const [dropPerHourUsdc, setDropPerHourUsdc] = useState("0.05");
-  const [dutchIntervalSec, setDutchIntervalSec] = useState("10");
-  const [auctionMinIncrement, setAuctionMinIncrement] = useState("0.25");
-  const [auctionDurationSec, setAuctionDurationSec] = useState("60");
   const [contentText, setContentText] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
 
@@ -146,7 +110,7 @@ export function CreatorStudio({
         timestamp: new Date().toLocaleTimeString(),
         step: "POST /api/items",
         status: 201,
-        summary: `Published "${created.title}" (${created.currentPriceUsdc} USDC, ${created.pricing.type}) to PostgreSQL`,
+        summary: `Published "${created.title}" (${created.currentPriceUsdc} USDC) to PostgreSQL`,
       });
       void queryClient.invalidateQueries({ queryKey: ["catalog"] });
       void queryClient.invalidateQueries({ queryKey: ["studio-items"] });
@@ -167,13 +131,7 @@ export function CreatorStudio({
     setEditingSlug(item.slug);
     setEditTitle(item.title);
     setEditSummary(item.summary);
-    setEditPrice(
-      item.pricing.type === "fixed"
-        ? item.pricing.priceUsdc
-        : item.pricing.type === "pwyw"
-          ? item.pricing.minPriceUsdc
-          : item.currentPriceUsdc,
-    );
+    setEditPrice(item.pricing.priceUsdc);
   }
 
   function handlePublishSubmit(e: FormEvent) {
@@ -187,18 +145,7 @@ export function CreatorStudio({
     form.append("summary", summary);
     form.append("kind", kind);
     form.append("accessMode", accessMode);
-    form.append("pricingType", pricingType);
     form.append("priceUsdc", priceUsdc);
-    if (pricingType === "dutch") {
-      form.append("floorPriceUsdc", floorPriceUsdc);
-      form.append("dropPerHourUsdc", dropPerHourUsdc);
-      form.append("intervalSeconds", dutchIntervalSec);
-    } else if (pricingType === "pwyw") {
-      form.append("suggestedPriceUsdc", suggestedPriceUsdc);
-    } else if (pricingType === "english_auction") {
-      form.append("minIncrementUsdc", auctionMinIncrement);
-      form.append("auctionDurationSeconds", auctionDurationSec);
-    }
     if ((kind === "photo" || kind === "video" || kind === "audio") && uploadFile) {
       form.append("file", uploadFile);
     } else {
@@ -351,8 +298,6 @@ export function CreatorStudio({
               ) : (
                 drops.map((drop) => {
                   const isEditing = editingSlug === drop.slug;
-                  const canEditPrice =
-                    drop.pricing.type === "fixed" || drop.pricing.type === "pwyw";
                   return (
                     <div
                       key={drop.slug}
@@ -398,108 +343,53 @@ export function CreatorStudio({
                                   {formatUsd(drop.totalRevenueUsdc)}
                                 </strong>
                               </span>
-                              <span>·</span>
-                              <span className="capitalize">
-                                {drop.pricing.type === "pwyw"
-                                  ? "Pay what you want"
-                                  : drop.pricing.type === "dutch"
-                                    ? "Price drop"
-                                    : drop.pricing.type === "english_auction"
-                                      ? "1-of-1 auction"
-                                      : "Fixed price"}
-                              </span>
                             </div>
                           </div>
                         </div>
 
                         <div className="flex shrink-0 items-center gap-2">
-                          {drop.pricing.type === "english_auction" ? (
-                            drop.archived ? (
-                              <span className="inline-flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-400">
-                                <Ban className="h-3.5 w-3.5" />
-                                Auction Closed
-                              </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isEditing ? setEditingSlug(null) : startEditingDrop(drop)
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            {isEditing ? "Close" : "Edit"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={updateStudioItemMutation.isPending}
+                            title={
+                              drop.archived
+                                ? "Make visible again on Discover"
+                                : "Hide from Discover for new buyers (existing buyers keep lifetime access)"
+                            }
+                            onClick={() =>
+                              updateStudioItemMutation.mutate({
+                                slug: drop.slug,
+                                patch: { archived: !drop.archived },
+                              })
+                            }
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+                              drop.archived
+                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                                : "border-slate-700 bg-slate-950/70 text-slate-300 hover:border-amber-400/40 hover:text-amber-200"
+                            }`}
+                          >
+                            {drop.archived ? (
+                              <>
+                                <Eye className="h-3.5 w-3.5" />
+                                Republish
+                              </>
                             ) : (
-                              <button
-                                type="button"
-                                disabled={cancelAuctionMutation.isPending}
-                                title="Cancel this auction and refund the highest bidder in full"
-                                onClick={() => {
-                                  if (confirmCancelSlug === drop.slug) {
-                                    cancelAuctionMutation.mutate(drop.slug);
-                                  } else {
-                                    setConfirmCancelSlug(drop.slug);
-                                  }
-                                }}
-                                onBlur={() => {
-                                  if (confirmCancelSlug === drop.slug) setConfirmCancelSlug(null);
-                                }}
-                                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
-                                  confirmCancelSlug === drop.slug
-                                    ? "border-rose-400 bg-rose-500/20 text-rose-100"
-                                    : "border-rose-500/35 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20"
-                                }`}
-                              >
-                                {cancelAuctionMutation.isPending &&
-                                cancelAuctionMutation.variables === drop.slug ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Ban className="h-3.5 w-3.5" />
-                                )}
-                                {cancelAuctionMutation.isPending &&
-                                cancelAuctionMutation.variables === drop.slug
-                                  ? "Refunding…"
-                                  : confirmCancelSlug === drop.slug
-                                    ? "Click to confirm refund"
-                                    : "Cancel & Refund"}
-                              </button>
-                            )
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  isEditing ? setEditingSlug(null) : startEditingDrop(drop)
-                                }
-                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                                {isEditing ? "Close" : "Edit"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={updateStudioItemMutation.isPending}
-                                title={
-                                  drop.archived
-                                    ? "Make visible again on Discover"
-                                    : "Hide from Discover for new buyers (existing buyers keep lifetime access)"
-                                }
-                                onClick={() =>
-                                  updateStudioItemMutation.mutate({
-                                    slug: drop.slug,
-                                    patch: { archived: !drop.archived },
-                                  })
-                                }
-                                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
-                                  drop.archived
-                                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
-                                    : "border-slate-700 bg-slate-950/70 text-slate-300 hover:border-amber-400/40 hover:text-amber-200"
-                                }`}
-                              >
-                                {drop.archived ? (
-                                  <>
-                                    <Eye className="h-3.5 w-3.5" />
-                                    Republish
-                                  </>
-                                ) : (
-                                  <>
-                                    <Archive className="h-3.5 w-3.5" />
-                                    Unpublish
-                                  </>
-                                )}
-                              </button>
-                            </>
-                          )}
+                              <>
+                                <Archive className="h-3.5 w-3.5" />
+                                Unpublish
+                              </>
+                            )}
+                          </button>
                         </div>
                       </div>
 
@@ -512,7 +402,7 @@ export function CreatorStudio({
                               patch: {
                                 title: editTitle,
                                 summary: editSummary,
-                                ...(canEditPrice ? { priceUsdc: editPrice } : {}),
+                                priceUsdc: editPrice,
                               },
                             });
                           }}
@@ -538,13 +428,10 @@ export function CreatorStudio({
                               htmlFor={`edit-price-${drop.slug}`}
                               className="text-[11px] font-medium text-slate-400"
                             >
-                              {drop.pricing.type === "pwyw"
-                                ? "Minimum Price ($)"
-                                : "Price ($) — applies to future buyers"}
+                              Price ($), applies to future buyers
                             </label>
                             <input
                               id={`edit-price-${drop.slug}`}
-                              disabled={!canEditPrice}
                               value={editPrice}
                               onChange={(e) => setEditPrice(e.target.value)}
                               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 disabled:opacity-50"
@@ -698,176 +585,18 @@ export function CreatorStudio({
                 </div>
               </div>
 
-              {/* Visual Plain-English Pricing Model Cards */}
-              <div className="space-y-2 md:col-span-2">
-                <div className="text-xs font-medium text-slate-300">Pricing Style</div>
-                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                  {(
-                    [
-                      { id: "fixed", title: "Fixed Price", desc: "Simple one-tap unlock" },
-                      {
-                        id: "pwyw",
-                        title: "Pay What You Want",
-                        desc: "Minimum + 0%-fee fan tip",
-                      },
-                      {
-                        id: "dutch",
-                        title: "Price Drop",
-                        desc: "Starts high, drops on a timer",
-                      },
-                      {
-                        id: "english_auction",
-                        title: "1-of-1 Auction",
-                        desc: "Highest bidder wins exclusive",
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const selected = pricingType === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setPricingType(opt.id)}
-                        className={`cursor-pointer rounded-2xl border p-3 text-left transition ${
-                          selected
-                            ? "border-amber-400/60 bg-amber-400/10 ring-1 ring-amber-400/30"
-                            : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
-                        }`}
-                      >
-                        <div
-                          className={`text-xs font-semibold ${
-                            selected ? "text-amber-200" : "text-slate-200"
-                          }`}
-                        >
-                          {opt.title}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-slate-400">{opt.desc}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div
-                className={`grid gap-3 md:col-span-2 ${
-                  pricingType === "dutch" ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3"
-                }`}
-              >
-                <div className="space-y-1.5">
-                  <label htmlFor="studio-price" className="text-xs font-medium text-slate-300">
-                    {pricingType === "dutch"
-                      ? "Starting Price ($)"
-                      : pricingType === "english_auction"
-                        ? "Reserve Price ($)"
-                        : pricingType === "pwyw"
-                          ? "Minimum Price ($)"
-                          : "Price ($)"}
-                  </label>
-                  <input
-                    id="studio-price"
-                    required
-                    value={priceUsdc}
-                    onChange={(e) => setPriceUsdc(e.target.value)}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
-                  />
-                </div>
-                {pricingType === "pwyw" && (
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="studio-suggested"
-                      className="text-xs font-medium text-slate-300"
-                    >
-                      Suggested Total ($)
-                    </label>
-                    <input
-                      id="studio-suggested"
-                      required
-                      value={suggestedPriceUsdc}
-                      onChange={(e) => setSuggestedPriceUsdc(e.target.value)}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
-                    />
-                  </div>
-                )}
-                {pricingType === "english_auction" && (
-                  <>
-                    <div className="space-y-1.5">
-                      <label htmlFor="studio-inc" className="text-xs font-medium text-slate-300">
-                        Min Bid Increment ($)
-                      </label>
-                      <input
-                        id="studio-inc"
-                        required
-                        value={auctionMinIncrement}
-                        onChange={(e) => setAuctionMinIncrement(e.target.value)}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label htmlFor="studio-dur" className="text-xs font-medium text-slate-300">
-                        Auction Duration
-                      </label>
-                      <select
-                        id="studio-dur"
-                        value={auctionDurationSec}
-                        onChange={(e) => setAuctionDurationSec(e.target.value)}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100"
-                      >
-                        <option value="60">60 seconds (Live Demo)</option>
-                        <option value="300">5 minutes</option>
-                        <option value="3600">1 hour</option>
-                        <option value="86400">24 hours</option>
-                      </select>
-                    </div>
-                  </>
-                )}
-                {pricingType === "dutch" && (
-                  <>
-                    <div className="space-y-1.5">
-                      <label htmlFor="studio-floor" className="text-xs font-medium text-slate-300">
-                        Lowest Price ($)
-                      </label>
-                      <input
-                        id="studio-floor"
-                        required
-                        value={floorPriceUsdc}
-                        onChange={(e) => setFloorPriceUsdc(e.target.value)}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label htmlFor="studio-drop" className="text-xs font-medium text-slate-300">
-                        Drop Amount ($)
-                      </label>
-                      <input
-                        id="studio-drop"
-                        required
-                        value={dropPerHourUsdc}
-                        onChange={(e) => setDropPerHourUsdc(e.target.value)}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="studio-interval"
-                        className="text-xs font-medium text-slate-300"
-                      >
-                        Drop Every
-                      </label>
-                      <select
-                        id="studio-interval"
-                        value={dutchIntervalSec}
-                        onChange={(e) => setDutchIntervalSec(e.target.value)}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100"
-                      >
-                        <option value="10">10 seconds (Live Demo)</option>
-                        <option value="60">1 minute</option>
-                        <option value="900">15 minutes</option>
-                        <option value="3600">1 hour</option>
-                        <option value="86400">24 hours</option>
-                      </select>
-                    </div>
-                  </>
-                )}
+              <div className="space-y-1.5 md:col-span-2">
+                <label htmlFor="studio-price" className="text-xs font-medium text-slate-300">
+                  Price ($)
+                </label>
+                <input
+                  id="studio-price"
+                  required
+                  inputMode="decimal"
+                  value={priceUsdc}
+                  onChange={(e) => setPriceUsdc(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
+                />
               </div>
 
               {kind === "photo" || kind === "video" || kind === "audio" ? (

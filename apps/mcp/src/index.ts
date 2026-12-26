@@ -42,7 +42,6 @@ server.registerTool(
               kind: i.kind,
               accessMode: i.accessMode,
               currentPriceUsdc: i.currentPriceUsdc,
-              pricingType: i.pricing.type,
               summary: i.summary,
               unlocked: i.unlocked,
             })),

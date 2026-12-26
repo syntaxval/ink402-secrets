@@ -35,7 +35,6 @@ const DEMO_BUYER_ROLE = "demo_buyer";
 const TREASURY_ROLE = "treasury";
 const SPLITTER_CONTRACT_ROLE = "contract:splitter";
 const BUDGET_VAULT_ROLE = "contract:budget_vault";
-const AUCTION_CONTRACT_ROLE = "contract:auction";
 const PASSKEY_WASM_ROLE = "wasm:passkey_account";
 const WEBAUTHN_RP_ID = process.env.WEBAUTHN_RP_ID ?? "localhost";
 const BPS_DENOMINATOR = 10_000n;
@@ -82,8 +81,6 @@ export interface SplitterStatusInfo {
   totalPayments: number;
   budgetVaultContractId?: string | null;
   budgetVaultExplorerUrl?: string | null;
-  auctionContractId?: string | null;
-  auctionExplorerUrl?: string | null;
   passkeyWasmHash?: string | null;
 }
 
@@ -227,21 +224,6 @@ export interface AgentBudgetStatus {
   isExpired: boolean;
 }
 
-export interface EnglishAuctionView {
-  contractId: string;
-  explorerUrl: string;
-  creator: string;
-  itemSlug: string;
-  reservePriceUsdc: string;
-  minIncrementUsdc: string;
-  highestBidder: string | null;
-  highestBidUsdc: string;
-  nextMinBidUsdc: string;
-  bidCount: number;
-  endTimestamp: number;
-  settled: boolean;
-}
-
 interface InitializedRelayer {
   relayerKeypair: Keypair;
   testUsdc: Asset;
@@ -252,7 +234,6 @@ interface InitializedRelayer {
   splitterContractId: string | null;
   splitterFeeBps: number;
   budgetVaultContractId: string | null;
-  auctionContractId: string | null;
   passkeyWasmHash: string | null;
 }
 
@@ -391,15 +372,12 @@ export class StellarTestnetRelayer {
     const savedTreasury = await this.store.getSystemAccount(TREASURY_ROLE);
     const savedSplitter = await this.store.getSystemAccount(SPLITTER_CONTRACT_ROLE);
     const savedBudgetVault = await this.store.getSystemAccount(BUDGET_VAULT_ROLE);
-    const savedAuction = await this.store.getSystemAccount(AUCTION_CONTRACT_ROLE);
     const savedPasskeyWasm = await this.store.getSystemAccount(PASSKEY_WASM_ROLE);
     const splitterContractId =
       process.env.INK402_SPLITTER_CONTRACT_ID ?? savedSplitter?.publicKey ?? null;
     const splitterFeeBps = savedSplitter ? Number(savedSplitter.secretKey) || 200 : 200;
     const budgetVaultContractId =
       process.env.INK402_BUDGET_VAULT_CONTRACT_ID ?? savedBudgetVault?.publicKey ?? null;
-    const auctionContractId =
-      process.env.INK402_AUCTION_CONTRACT_ID ?? savedAuction?.publicKey ?? null;
     const passkeyWasmHash =
       process.env.INK402_PASSKEY_WASM_HASH ?? savedPasskeyWasm?.publicKey ?? null;
 
@@ -419,7 +397,6 @@ export class StellarTestnetRelayer {
       splitterContractId,
       splitterFeeBps,
       budgetVaultContractId,
-      auctionContractId,
       passkeyWasmHash,
     };
   }
@@ -492,10 +469,6 @@ export class StellarTestnetRelayer {
       budgetVaultContractId: init.budgetVaultContractId,
       budgetVaultExplorerUrl: init.budgetVaultContractId
         ? getStellarExplorerContractUrl(STELLAR_NETWORKS.testnet, init.budgetVaultContractId)
-        : null,
-      auctionContractId: init.auctionContractId,
-      auctionExplorerUrl: init.auctionContractId
-        ? getStellarExplorerContractUrl(STELLAR_NETWORKS.testnet, init.auctionContractId)
         : null,
       passkeyWasmHash: init.passkeyWasmHash,
     };
@@ -1827,396 +1800,6 @@ export class StellarTestnetRelayer {
       feeBps: init.splitterFeeBps,
       creatorAmountUsdc: atomicUnitsToUsdc(creatorAtomic),
       feeAmountUsdc: atomicUnitsToUsdc(feeAtomic),
-    };
-  }
-
-  async createEnglishAuction(params: {
-    creatorAddress: string;
-    itemSlug: string;
-    reservePriceUsdc: string;
-    minIncrementUsdc: string;
-    durationSeconds: number;
-    creatorSlugs: string[];
-  }): Promise<{ contractId: string; txHash: string; endsAtIso: string }> {
-    const init = await this.ensureInitialized(params.creatorSlugs);
-    if (!init.auctionContractId) {
-      throw new Error("Ink402EnglishAuction is not deployed. Run deploy-auction.ts.");
-    }
-
-    const endTimestamp = Math.floor(Date.now() / 1000) + Math.max(30, params.durationSeconds);
-    const relayerPub = init.relayerKeypair.publicKey();
-    const relayerAccount = await this.horizon.loadAccount(relayerPub);
-    const auction = new Contract(init.auctionContractId);
-
-    const rawTx = new TransactionBuilder(relayerAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        auction.call(
-          "create_auction",
-          new Address(relayerPub).toScVal(),
-          new Address(params.creatorAddress).toScVal(),
-          new Address(init.usdcSacId).toScVal(),
-          nativeToScVal(params.itemSlug, { type: "string" }),
-          nativeToScVal(BigInt(usdcToAtomicUnits(params.reservePriceUsdc)), { type: "i128" }),
-          nativeToScVal(BigInt(usdcToAtomicUnits(params.minIncrementUsdc)), { type: "i128" }),
-          nativeToScVal(BigInt(endTimestamp), { type: "u64" }),
-        ),
-      )
-      .setTimeout(60)
-      .build();
-
-    const prepared = await this.sorobanRpc.prepareTransaction(rawTx);
-    prepared.sign(init.relayerKeypair);
-    const submitted = await this.submitSorobanTx(prepared);
-
-    return {
-      contractId: init.auctionContractId,
-      txHash: submitted.txHash,
-      endsAtIso: new Date(endTimestamp * 1000).toISOString(),
-    };
-  }
-
-  async getEnglishAuction(
-    itemSlug: string,
-    creatorSlugs: string[],
-  ): Promise<EnglishAuctionView | null> {
-    const init = await this.ensureInitialized(creatorSlugs);
-    if (!init.auctionContractId) return null;
-
-    const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
-    const auction = new Contract(init.auctionContractId);
-    const simTx = new TransactionBuilder(relayerAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(auction.call("get_auction", nativeToScVal(itemSlug, { type: "string" })))
-      .setTimeout(30)
-      .build();
-
-    const sim = await this.sorobanRpc.simulateTransaction(simTx);
-    if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) return null;
-    const raw = scValToNative(sim.result.retval) as {
-      creator: string;
-      item_slug: string;
-      reserve_price: bigint;
-      min_increment: bigint;
-      highest_bidder: string | null;
-      highest_bid: bigint;
-      bid_count: number;
-      end_timestamp: bigint;
-      settled: boolean;
-    } | null;
-    if (!raw) return null;
-
-    const reserve = BigInt(raw.reserve_price);
-    const minInc = BigInt(raw.min_increment);
-    const highest = BigInt(raw.highest_bid);
-    const nextMin = raw.highest_bidder ? highest + minInc : reserve;
-
-    return {
-      contractId: init.auctionContractId,
-      explorerUrl: getStellarExplorerContractUrl(STELLAR_NETWORKS.testnet, init.auctionContractId),
-      creator: raw.creator,
-      itemSlug: raw.item_slug,
-      reservePriceUsdc: atomicUnitsToUsdc(reserve),
-      minIncrementUsdc: atomicUnitsToUsdc(minInc),
-      highestBidder: raw.highest_bidder ?? null,
-      highestBidUsdc: atomicUnitsToUsdc(highest),
-      nextMinBidUsdc: atomicUnitsToUsdc(nextMin),
-      bidCount: Number(raw.bid_count),
-      endTimestamp: Number(raw.end_timestamp),
-      settled: Boolean(raw.settled),
-    };
-  }
-
-  async prepareEnglishBid(params: {
-    bidderAddress: string;
-    itemSlug: string;
-    amountUsdc: string;
-    creatorSlugs: string[];
-  }): Promise<
-    | {
-        authScheme: "soroban_passkey_auth";
-        authEntryXdr: string;
-        authEntryHashHex: string;
-        signatureExpirationLedger: number;
-        rpId: string;
-      }
-    | {
-        authScheme: "feebump_tx";
-        unsignedTransactionXdr: string;
-        networkPassphrase: string;
-      }
-  > {
-    const init = await this.ensureInitialized(params.creatorSlugs);
-    if (!init.auctionContractId) {
-      throw new Error("Ink402EnglishAuction is not deployed.");
-    }
-    const amountAtomic = BigInt(usdcToAtomicUnits(params.amountUsdc));
-    const auction = new Contract(init.auctionContractId);
-
-    if (params.bidderAddress.startsWith("C")) {
-      const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
-      const simTx = new TransactionBuilder(relayerAccount, {
-        fee: "100",
-        networkPassphrase: Networks.TESTNET,
-      })
-        .addOperation(
-          auction.call(
-            "place_bid",
-            new Address(params.bidderAddress).toScVal(),
-            nativeToScVal(params.itemSlug, { type: "string" }),
-            nativeToScVal(amountAtomic, { type: "i128" }),
-          ),
-        )
-        .setTimeout(90)
-        .build();
-
-      const sim = await this.sorobanRpc.simulateTransaction(simTx);
-      if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.auth?.length) {
-        throw new Error(
-          `Bid simulation failed: ${"error" in sim ? sim.error : "bid rejected by contract"}`,
-        );
-      }
-      const rawEntry = sim.result.auth[0];
-      if (!rawEntry) throw new Error("Missing auth entry from bid simulation");
-
-      const signatureExpirationLedger = sim.latestLedger + 30;
-      let capturedHashHex = "";
-      const preparedEntry = await authorizeEntry(
-        rawEntry,
-        async (_preimage, payload) => {
-          capturedHashHex = Buffer.from(payload).toString("hex");
-          return { signatureScVal: xdr.ScVal.scvVoid() };
-        },
-        signatureExpirationLedger,
-        Networks.TESTNET,
-      );
-
-      return {
-        authScheme: "soroban_passkey_auth",
-        authEntryXdr: preparedEntry.toXDR("base64"),
-        authEntryHashHex: capturedHashHex,
-        signatureExpirationLedger,
-        rpId: WEBAUTHN_RP_ID,
-      };
-    }
-
-    const bidderAccount = await this.horizon.loadAccount(params.bidderAddress);
-    const rawTx = new TransactionBuilder(bidderAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        auction.call(
-          "place_bid",
-          new Address(params.bidderAddress).toScVal(),
-          nativeToScVal(params.itemSlug, { type: "string" }),
-          nativeToScVal(amountAtomic, { type: "i128" }),
-        ),
-      )
-      .setTimeout(90)
-      .build();
-
-    const preparedTx = await this.sorobanRpc.prepareTransaction(rawTx);
-    return {
-      authScheme: "feebump_tx",
-      unsignedTransactionXdr: preparedTx.toXDR(),
-      networkPassphrase: Networks.TESTNET,
-    };
-  }
-
-  async submitEnglishBid(params: {
-    bidderAddress: string;
-    itemSlug: string;
-    signedTransactionXdr?: string;
-    authEntryXdr?: string;
-    webauthn?: {
-      credentialId?: string;
-      signatureBase64: string;
-      authenticatorDataBase64: string;
-      clientDataJsonBase64: string;
-    };
-    signatureExpirationLedger?: number;
-    creatorSlugs: string[];
-  }): Promise<{ txHash: string; explorerUrl: string; auction: EnglishAuctionView | null }> {
-    const init = await this.ensureInitialized(params.creatorSlugs);
-    if (!init.auctionContractId) {
-      throw new Error("Ink402EnglishAuction is not deployed.");
-    }
-
-    let submitted: { txHash: string; ledger: number };
-
-    if (params.authEntryXdr && params.webauthn && params.bidderAddress.startsWith("C")) {
-      const entry = xdr.SorobanAuthorizationEntry.fromXDR(params.authEntryXdr, "base64");
-      const rootFn = entry.rootInvocation.function;
-      if (rootFn.type !== "sorobanAuthorizedFunctionTypeContractFn") {
-        throw new Error("Expected contract function authorization for bid");
-      }
-      const invokeArgs = rootFn.contractFn;
-      if (
-        Address.fromScAddress(invokeArgs.contractAddress).toString() !== init.auctionContractId ||
-        invokeArgs.functionName.toString() !== "place_bid"
-      ) {
-        throw new Error("Authorization does not target Ink402EnglishAuction.place_bid");
-      }
-
-      const webAuthnSigScVal = buildWebAuthnSignatureScVal(params.webauthn);
-
-      const signedEntry = await authorizeEntry(
-        entry,
-        async () => ({ signatureScVal: webAuthnSigScVal }),
-        params.signatureExpirationLedger ?? 0,
-        Networks.TESTNET,
-      );
-
-      const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
-      const rawTx = new TransactionBuilder(relayerAccount, {
-        fee: "100",
-        networkPassphrase: Networks.TESTNET,
-      })
-        .addOperation(
-          Operation.invokeHostFunction({
-            func: xdr.HostFunction.hostFunctionTypeInvokeContract(invokeArgs),
-            auth: [signedEntry],
-          }),
-        )
-        .setTimeout(90)
-        .build();
-
-      const preparedTx = await this.sorobanRpc.prepareTransaction(rawTx);
-      preparedTx.sign(init.relayerKeypair);
-      submitted = await this.submitSorobanTx(preparedTx);
-    } else if (params.signedTransactionXdr) {
-      const parsed = TransactionBuilder.fromXDR(params.signedTransactionXdr, Networks.TESTNET);
-      if (!(parsed instanceof Transaction)) {
-        throw new Error("Expected signed inner Transaction XDR for bid");
-      }
-      const outerFee = (BigInt(parsed.fee) + 200_000n).toString();
-      const feeBump = TransactionBuilder.buildFeeBumpTransaction(
-        init.relayerKeypair,
-        outerFee,
-        parsed,
-        Networks.TESTNET,
-      );
-      feeBump.sign(init.relayerKeypair);
-      submitted = await this.submitSorobanTx(feeBump);
-    } else {
-      throw new Error("Missing signedTransactionXdr or WebAuthn bid signature");
-    }
-
-    const auction = await this.getEnglishAuction(params.itemSlug, params.creatorSlugs);
-    return {
-      txHash: submitted.txHash,
-      explorerUrl: getStellarExplorerTxUrl(STELLAR_NETWORKS.testnet, submitted.txHash),
-      auction,
-    };
-  }
-
-  async settleEnglishAuction(
-    itemSlug: string,
-    creatorSlugs: string[],
-  ): Promise<{
-    txHash: string;
-    explorerUrl: string;
-    winner: string | null;
-    winningBidUsdc: string;
-    creatorAmountUsdc: string;
-    feeAmountUsdc: string;
-    feeBps: number;
-  }> {
-    const init = await this.ensureInitialized(creatorSlugs);
-    if (!init.auctionContractId) {
-      throw new Error("Ink402EnglishAuction is not deployed.");
-    }
-
-    const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
-    const auction = new Contract(init.auctionContractId);
-    const rawTx = new TransactionBuilder(relayerAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(auction.call("settle", nativeToScVal(itemSlug, { type: "string" })))
-      .setTimeout(60)
-      .build();
-
-    const prepared = await this.sorobanRpc.prepareTransaction(rawTx);
-    prepared.sign(init.relayerKeypair);
-    const submitted = await this.submitSorobanTx(prepared);
-
-    const retval = submitted.returnValue
-      ? (scValToNative(submitted.returnValue) as {
-          winner: string | null;
-          winning_bid: bigint;
-          creator_amount: bigint;
-          fee_amount: bigint;
-          fee_bps: number;
-        })
-      : null;
-
-    return {
-      txHash: submitted.txHash,
-      explorerUrl: getStellarExplorerTxUrl(STELLAR_NETWORKS.testnet, submitted.txHash),
-      winner: retval?.winner ?? null,
-      winningBidUsdc: atomicUnitsToUsdc(BigInt(retval?.winning_bid ?? 0n)),
-      creatorAmountUsdc: atomicUnitsToUsdc(BigInt(retval?.creator_amount ?? 0n)),
-      feeAmountUsdc: atomicUnitsToUsdc(BigInt(retval?.fee_amount ?? 0n)),
-      feeBps: Number(retval?.fee_bps ?? init.splitterFeeBps),
-    };
-  }
-
-  /**
-   * Compliance / moderation safety hatch: cancel an unsettled English auction on-chain
-   * and atomically refund 100% of the escrowed highest bid back to the leader.
-   */
-  async cancelAndRefundEnglishAuction(
-    itemSlug: string,
-    creatorSlugs: string[],
-  ): Promise<{
-    txHash: string;
-    explorerUrl: string;
-    refundedBidder: string | null;
-    refundedAmountUsdc: string;
-  }> {
-    const init = await this.ensureInitialized(creatorSlugs);
-    if (!init.auctionContractId) {
-      throw new Error("Ink402EnglishAuction is not deployed.");
-    }
-
-    const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
-    const auction = new Contract(init.auctionContractId);
-    const rawTx = new TransactionBuilder(relayerAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        auction.call(
-          "admin_cancel_and_refund",
-          new Address(init.relayerKeypair.publicKey()).toScVal(),
-          nativeToScVal(itemSlug, { type: "string" }),
-        ),
-      )
-      .setTimeout(60)
-      .build();
-
-    const prepared = await this.sorobanRpc.prepareTransaction(rawTx);
-    prepared.sign(init.relayerKeypair);
-    const submitted = await this.submitSorobanTx(prepared);
-
-    const retval = submitted.returnValue
-      ? (scValToNative(submitted.returnValue) as {
-          refunded_bidder: string | null;
-          refunded_amount: bigint;
-        })
-      : null;
-
-    return {
-      txHash: submitted.txHash,
-      explorerUrl: getStellarExplorerTxUrl(STELLAR_NETWORKS.testnet, submitted.txHash),
-      refundedBidder: retval?.refunded_bidder ?? null,
-      refundedAmountUsdc: atomicUnitsToUsdc(BigInt(retval?.refunded_amount ?? 0n)),
     };
   }
 

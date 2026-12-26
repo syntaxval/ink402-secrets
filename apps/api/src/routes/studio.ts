@@ -1,16 +1,12 @@
 import { calculateCurrentPriceUsdc, type PricingRule } from "@ink402/shared";
 import { Hono } from "hono";
-import type { StellarTestnetRelayer } from "../stellar-testnet.js";
 import type { Ink402Store } from "../store.js";
 
 export function createStudioRouter(deps: {
   store: Ink402Store;
-  relayer: StellarTestnetRelayer | null;
-  mode: "live" | "simulated";
-  seededSlugs: string[];
   ensureSeeded: () => Promise<void>;
 }) {
-  const { store, relayer, mode, seededSlugs, ensureSeeded } = deps;
+  const { store, ensureSeeded } = deps;
   const router = new Hono();
 
   /**
@@ -85,28 +81,6 @@ export function createStudioRouter(deps: {
       patch.summary = body.summary.trim();
     }
     if (typeof body.archived === "boolean") {
-      // Anti-rug-pull guard: never archive an active 1-of-1 English auction that has bids
-      if (
-        body.archived &&
-        existing.pricing.type === "english_auction" &&
-        mode === "live" &&
-        relayer
-      ) {
-        try {
-          const liveAuction = await relayer.getEnglishAuction(slug, seededSlugs);
-          if (liveAuction && liveAuction.bidCount > 0 && !liveAuction.settled) {
-            return c.json(
-              {
-                error:
-                  "Cannot unpublish an active 1-of-1 auction with live bids (anti-rug-pull protection).",
-              },
-              409,
-            );
-          }
-        } catch {
-          // Ignore RPC lookup failure if auction wasn't initialized on-chain
-        }
-      }
       patch.archived = body.archived;
     }
     if (typeof body.priceUsdc === "string" && body.priceUsdc.trim()) {
@@ -114,16 +88,7 @@ export function createStudioRouter(deps: {
       if (!/^\d+(\.\d{1,7})?$/.test(nextPrice) || Number(nextPrice) <= 0) {
         return c.json({ error: "Valid positive USD price is required" }, 400);
       }
-      if (existing.pricing.type === "fixed") {
-        patch.pricing = { type: "fixed", priceUsdc: nextPrice };
-      } else if (existing.pricing.type === "pwyw") {
-        patch.pricing = {
-          ...existing.pricing,
-          minPriceUsdc: nextPrice,
-        };
-      } else {
-        return c.json({ error: "Live auction pricing cannot be edited after launch." }, 409);
-      }
+      patch.pricing = { type: "fixed", priceUsdc: nextPrice };
     }
 
     const updated = await store.updateItem(slug, patch);

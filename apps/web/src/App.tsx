@@ -45,21 +45,17 @@ import {
   type AgentBudgetPolicy,
   activateLedgerTestnetUsdc,
   approveAgentBudgetWithLedger,
-  type EnglishAuctionState,
   fetchAgentBudget,
   fetchCatalog,
   fetchDemoBalance,
-  fetchEnglishAuction,
   fetchLedgerStatus,
   fetchMyProfile,
   fetchSplitterStatus,
   type HttpTraceEntry,
   type LedgerAccountStatus,
   type PasskeyWalletState,
-  placeEnglishBid,
   provisionPasskeyWallet,
   type SafeCreationStage,
-  settleEnglishAuctionApi,
   type UnlockResult,
   type UnlockStage,
   unlockItemWithX402,
@@ -67,16 +63,7 @@ import {
 
 const VALID_TABS = new Set(["discover", "studio"]);
 const VALID_STUDIO_SECTIONS = new Set(["manage", "publish", "verify"]);
-const VALID_CATEGORIES = new Set([
-  "all",
-  "owned",
-  "photo",
-  "video",
-  "audio",
-  "writing",
-  "api",
-  "auction",
-]);
+const VALID_CATEGORIES = new Set(["all", "owned", "photo", "video", "audio", "writing", "api"]);
 
 function isActiveTab(value: string): value is "discover" | "studio" {
   return VALID_TABS.has(value);
@@ -205,7 +192,7 @@ export function App() {
     [pushToast],
   );
 
-  // Storefront entitlements, unlocked media, auctions, tips & dev traces
+  // Storefront entitlements, unlocked media, tips & dev traces
   const [entitlements, setEntitlements] = useState<Record<string, string>>(
     initialWalletState.entitlements,
   );
@@ -213,10 +200,7 @@ export function App() {
   const [unlockingSlug, setUnlockingSlug] = useState<string | null>(null);
   const [unlockStage, setUnlockStage] = useState<UnlockStage | null>(null);
   const [safeCreationStage, setSafeCreationStage] = useState<SafeCreationStage | null>(null);
-  const [auctionMap, setAuctionMap] = useState<Record<string, EnglishAuctionState>>({});
-  const [biddingSlug, setBiddingSlug] = useState<string | null>(null);
   const [tipBySlug, setTipBySlug] = useState<Record<string, string>>({});
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [traces, setTraces] = useState<HttpTraceEntry[]>([]);
 
   const probeLedgerHardware = useCallback(async () => {
@@ -353,38 +337,6 @@ export function App() {
     queryFn: () => fetchMyProfile(activeAddress ?? undefined),
     staleTime: 15_000,
   });
-
-  // Live 1-second ticker when any Dutch or English Auction item is on screen
-  const hasTimedItems = Boolean(
-    catalogQuery.data?.some(
-      (i) => i.pricing.type === "dutch" || i.pricing.type === "english_auction",
-    ),
-  );
-  useEffect(() => {
-    if (!hasTimedItems) return;
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [hasTimedItems]);
-
-  // Fetch & refresh on-chain Soroban English Auction state
-  useEffect(() => {
-    const auctionItems = (catalogQuery.data ?? []).filter(
-      (i) => i.pricing.type === "english_auction",
-    );
-    if (auctionItems.length === 0) return;
-    const refresh = () => {
-      for (const item of auctionItems) {
-        void fetchEnglishAuction(item.slug).then((state) => {
-          if (state) {
-            setAuctionMap((prev) => ({ ...prev, [item.slug]: state }));
-          }
-        });
-      }
-    };
-    refresh();
-    const id = setInterval(refresh, 6000);
-    return () => clearInterval(id);
-  }, [catalogQuery.data]);
 
   // Reset in-memory unlocked content whenever the active wallet changes
   useEffect(() => {
@@ -617,96 +569,6 @@ export function App() {
     onError: (err) => setErrorBanner(err.message),
   });
 
-  const bidMutation = useMutation({
-    mutationFn: async ({ slug, amountUsdc }: { slug: string; amountUsdc: string }) => {
-      if (!signer || signer instanceof LedgerWebHidSigner) {
-        throw new Error(
-          "Connect a Touch ID Passkey account to place Soroban English Auction bids.",
-        );
-      }
-      setBiddingSlug(slug);
-      try {
-        const res = await placeEnglishBid({ slug, signer, amountUsdc });
-        const latestBalance = activeAddress
-          ? await fetchDemoBalance(activeAddress)
-          : liveBalanceUsdc;
-        return {
-          slug,
-          amountUsdc,
-          res,
-          latestBalance,
-          balanceMode: activeWalletMode,
-          balanceAddress: activeAddress,
-        };
-      } finally {
-        setBiddingSlug(null);
-      }
-    },
-    onSuccess: ({ slug, amountUsdc, res, latestBalance, balanceMode, balanceAddress }) => {
-      setErrorBanner(null);
-      if (latestBalance !== null && balanceAddress) {
-        queryClient.setQueryData(["wallet-balance", balanceMode, balanceAddress], latestBalance);
-      }
-      if (res.auction) {
-        setAuctionMap((prev) => ({ ...prev, [slug]: res.auction as EnglishAuctionState }));
-      }
-      setTraces((prev) => [
-        {
-          id: crypto.randomUUID(),
-          timestamp: new Date().toLocaleTimeString(),
-          step: `POST /api/auctions/${slug}/bid`,
-          status: 201,
-          summary: `Placed ${amountUsdc} USDC bid on Soroban Ink402EnglishAuction (outbid leader auto-refunded!)`,
-          explorerUrl: res.explorerUrl,
-        },
-        ...prev,
-      ]);
-    },
-    onError: (err) => setErrorBanner(err.message),
-  });
-
-  const settleAuctionMutation = useMutation({
-    mutationFn: async (item: CatalogItemPreview) => {
-      setBiddingSlug(item.slug);
-      try {
-        const res = await settleEnglishAuctionApi(item.slug);
-        const refreshed = await fetchEnglishAuction(item.slug);
-        return { item, res, refreshed };
-      } finally {
-        setBiddingSlug(null);
-      }
-    },
-    onSuccess: ({ item, res, refreshed }) => {
-      setErrorBanner(null);
-      if (refreshed) {
-        setAuctionMap((prev) => ({ ...prev, [item.slug]: refreshed }));
-      }
-      if (res.entitlementToken && res.settled.winner === activeAddress) {
-        setEntitlements((prev) => {
-          const next = { ...prev, [item.slug]: res.entitlementToken as string };
-          localStorage.setItem("ink402_entitlements", JSON.stringify(next));
-          return next;
-        });
-      }
-      setTraces((prev) => [
-        {
-          id: crypto.randomUUID(),
-          timestamp: new Date().toLocaleTimeString(),
-          step: `POST /api/auctions/${item.slug}/settle`,
-          status: 200,
-          summary: res.settled.winner
-            ? `Settled! Winner ${res.settled.winner.slice(0, 8)}… won for ${res.settled.winningBidUsdc} USDC (${res.settled.creatorAmountUsdc} creator + ${res.settled.feeAmountUsdc} treasury)`
-            : "Auction ended with no bids.",
-          explorerUrl: res.settled.explorerUrl,
-        },
-        ...prev,
-      ]);
-      void queryClient.invalidateQueries({ queryKey: ["catalog"] });
-      void queryClient.invalidateQueries({ queryKey: ["studio-items"] });
-    },
-    onError: (err) => setErrorBanner(err.message),
-  });
-
   const filteredCatalog = useMemo(() => {
     const items = catalogQuery.data ?? [];
     const q = searchQuery.trim().toLowerCase();
@@ -722,13 +584,6 @@ export function App() {
         categoryFilter === "api" &&
         item.kind !== "dataset" &&
         item.accessMode !== "pay_per_call"
-      ) {
-        return false;
-      }
-      if (
-        categoryFilter === "auction" &&
-        item.pricing.type !== "english_auction" &&
-        item.pricing.type !== "dutch"
       ) {
         return false;
       }
@@ -752,9 +607,6 @@ export function App() {
       audio: items.filter((i) => i.kind === "audio").length,
       writing: items.filter((i) => i.kind === "recipe" || i.kind === "essay").length,
       api: items.filter((i) => i.kind === "dataset" || i.accessMode === "pay_per_call").length,
-      auction: items.filter(
-        (i) => i.pricing.type === "english_auction" || i.pricing.type === "dutch",
-      ).length,
     };
   }, [catalogQuery.data, unlockedMap]);
 
@@ -1048,9 +900,6 @@ export function App() {
                       key={item.id}
                       item={item}
                       unlocked={unlockedMap[item.slug]}
-                      auction={auctionMap[item.slug]}
-                      activeAddress={activeAddress}
-                      nowMs={nowMs}
                       devMode={devMode}
                       tipValue={tipBySlug[item.slug]}
                       onTipChange={(slug, val) =>
@@ -1059,13 +908,10 @@ export function App() {
                       isUnlockingAny={unlockMutation.isPending}
                       isUnlockingThis={unlockingSlug === item.slug}
                       unlockStage={unlockingSlug === item.slug ? unlockStage : null}
-                      isBiddingThis={biddingSlug === item.slug}
                       onUnlock={(target) => unlockMutation.mutate(target)}
                       onOpenViewer={(targetItem, targetUnlocked) =>
                         setViewerTarget({ item: targetItem, unlocked: targetUnlocked })
                       }
-                      onPlaceBid={(slug, amountUsdc) => bidMutation.mutate({ slug, amountUsdc })}
-                      onSettleAuction={(target) => settleAuctionMutation.mutate(target)}
                     />
                   ))}
                 </section>
@@ -1145,7 +991,6 @@ export function App() {
         splitterData={splitterQuery.data}
         passkeyWallet={passkeyWallet}
         agentSession={agentSession}
-        auctionMap={auctionMap}
       />
 
       <ToastViewport toasts={toasts} onDismiss={dismissToast} />

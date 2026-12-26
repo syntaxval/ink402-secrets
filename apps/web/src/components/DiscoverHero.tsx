@@ -9,7 +9,6 @@ const CATEGORIES: ReadonlyArray<{ id: CategoryFilter; label: string }> = [
   { id: "video", label: "Videos" },
   { id: "audio", label: "Audio" },
   { id: "writing", label: "Recipes & Essays" },
-  { id: "auction", label: "Auctions" },
   { id: "api", label: "Agent APIs" },
 ];
 

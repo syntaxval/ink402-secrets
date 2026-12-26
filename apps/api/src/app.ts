@@ -7,7 +7,6 @@ import {
   type MediaKind,
   type PaymentReceipt,
   PaymentSignaturePayloadSchema,
-  type PricingRule,
   PricingRuleSchema,
   STELLAR_NETWORKS,
   usdcToAtomicUnits,
@@ -20,7 +19,6 @@ import { generateImagePreviewWithSidecar, ingestVideoAbWithSidecar } from "./aut
 import { DEMO_CATALOG, type SeededCatalogItem } from "./catalog.js";
 import { resolveRequestRpId } from "./lib/rp-id.js";
 import { createAccountsRouter } from "./routes/accounts.js";
-import { createAuctionsRouter } from "./routes/auctions.js";
 import { createForensicsRouter } from "./routes/forensics.js";
 import { createLedgerRouter } from "./routes/ledger.js";
 import { buildMediaUrl, createMediaRouter, getAutographedFileSize } from "./routes/media.js";
@@ -119,8 +117,7 @@ export function createApp(options: CreateAppOptions = {}) {
   app.route("/api/passkey/pairing", createPairingRouter());
   app.route("/api/passkey", createPasskeyRouter(routeDeps));
   app.route("/api", createLedgerRouter(routeDeps));
-  app.route("/api/auctions", createAuctionsRouter(routeDeps));
-  app.route("/api", createStudioRouter(routeDeps));
+  app.route("/api", createStudioRouter({ store, ensureSeeded }));
   app.route("/api", createForensicsRouter({ store, ensureSeeded }));
   app.route("/api/media", createMediaRouter());
 
@@ -337,7 +334,7 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   /**
-   * Creator Studio: Publish a new paywalled photo or text/recipe/essay with Fixed or Dutch pricing.
+   * Creator Studio: Publish a new paywalled photo or text/recipe/essay at a fixed price.
    */
   app.post("/api/items", async (c) => {
     await ensureSeeded();
@@ -353,79 +350,17 @@ export function createApp(options: CreateAppOptions = {}) {
     const accessMode = (
       typeof body.accessMode === "string" ? body.accessMode : "unlock_once"
     ) as AccessMode;
-    const pricingType = typeof body.pricingType === "string" ? body.pricingType : "fixed";
     const priceUsdc = typeof body.priceUsdc === "string" ? body.priceUsdc.trim() : "0.25";
 
     if (!title || !summary) {
       return c.json({ error: "Title and summary are required" }, 400);
     }
 
-    let pricing: PricingRule;
-    if (pricingType === "dutch") {
-      const floorPriceUsdc =
-        typeof body.floorPriceUsdc === "string" ? body.floorPriceUsdc.trim() : "0.10";
-      const dropPerHourUsdc =
-        typeof body.dropPerHourUsdc === "string" ? body.dropPerHourUsdc.trim() : "0.10";
-      const intervalSeconds =
-        typeof body.intervalSeconds === "string" && Number(body.intervalSeconds) > 0
-          ? Math.floor(Number(body.intervalSeconds))
-          : 3600;
-      const parsed = PricingRuleSchema.safeParse({
-        type: "dutch",
-        startPriceUsdc: priceUsdc,
-        floorPriceUsdc,
-        dropPerHourUsdc,
-        intervalSeconds,
-        startedAtIso: new Date().toISOString(),
-      });
-      if (!parsed.success) {
-        return c.json({ error: `Invalid Dutch pricing: ${parsed.error.issues[0]?.message}` }, 400);
-      }
-      pricing = parsed.data;
-    } else if (pricingType === "pwyw") {
-      const suggestedPriceUsdc =
-        typeof body.suggestedPriceUsdc === "string" && body.suggestedPriceUsdc.trim()
-          ? body.suggestedPriceUsdc.trim()
-          : priceUsdc;
-      const parsed = PricingRuleSchema.safeParse({
-        type: "pwyw",
-        minPriceUsdc: priceUsdc,
-        suggestedPriceUsdc,
-      });
-      if (!parsed.success) {
-        return c.json({ error: `Invalid PWYW pricing: ${parsed.error.issues[0]?.message}` }, 400);
-      }
-      pricing = parsed.data;
-    } else if (pricingType === "english_auction") {
-      const minIncrementUsdc =
-        typeof body.minIncrementUsdc === "string" && body.minIncrementUsdc.trim()
-          ? body.minIncrementUsdc.trim()
-          : "0.25";
-      const durationSeconds =
-        typeof body.auctionDurationSeconds === "string" && Number(body.auctionDurationSeconds) > 0
-          ? Math.floor(Number(body.auctionDurationSeconds))
-          : 60;
-      const tempEndsAt = new Date(Date.now() + durationSeconds * 1000).toISOString();
-      const parsed = PricingRuleSchema.safeParse({
-        type: "english_auction",
-        reservePriceUsdc: priceUsdc,
-        minIncrementUsdc,
-        endsAtIso: tempEndsAt,
-      });
-      if (!parsed.success) {
-        return c.json(
-          { error: `Invalid English Auction pricing: ${parsed.error.issues[0]?.message}` },
-          400,
-        );
-      }
-      pricing = parsed.data;
-    } else {
-      const parsed = PricingRuleSchema.safeParse({ type: "fixed", priceUsdc });
-      if (!parsed.success) {
-        return c.json({ error: `Invalid price: ${parsed.error.issues[0]?.message}` }, 400);
-      }
-      pricing = parsed.data;
+    const parsedPricing = PricingRuleSchema.safeParse({ type: "fixed", priceUsdc });
+    if (!parsedPricing.success) {
+      return c.json({ error: `Invalid price: ${parsedPricing.error.issues[0]?.message}` }, 400);
     }
+    const pricing = parsedPricing.data;
 
     const slug = slugify(title);
     const currentPrice = calculateCurrentPriceUsdc(pricing);
@@ -440,27 +375,6 @@ export function createApp(options: CreateAppOptions = {}) {
           ? await relayer.getStudioCreatorAddress(seededSlugs)
           : (DEMO_CATALOG[0]?.creatorAddress ??
             "GBZXN7PIRZGNMHGA7MUUUF4GWPY5AYPV6LY4UV2GL6VJGIQRXFDNMADI");
-
-    // If English Auction in live mode, register the auction on Soroban Ink402EnglishAuction!
-    if (pricing.type === "english_auction" && mode === "live" && relayer) {
-      const durationSeconds =
-        typeof body.auctionDurationSeconds === "string" && Number(body.auctionDurationSeconds) > 0
-          ? Math.floor(Number(body.auctionDurationSeconds))
-          : 60;
-      const createdAuction = await relayer.createEnglishAuction({
-        creatorAddress,
-        itemSlug: slug,
-        reservePriceUsdc: pricing.reservePriceUsdc,
-        minIncrementUsdc: pricing.minIncrementUsdc,
-        durationSeconds,
-        creatorSlugs: seededSlugs,
-      });
-      pricing = {
-        ...pricing,
-        endsAtIso: createdAuction.endsAtIso,
-        auctionContractId: createdAuction.contractId,
-      };
-    }
 
     const file = body.file;
     let newItem: SeededCatalogItem;
