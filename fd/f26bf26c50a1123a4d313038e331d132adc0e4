@@ -1,0 +1,65 @@
+README.md
+  s_18af36afbb9b32::t_c0d00d992bae5b 63-77,80
+apps/api/src/app.test.ts
+  s_18af36afbb9b32::t_14ec57daef0b04 55,57-72,85-94,96,106-107,109,125-160
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_3fcfdc581da1fb 8,33,44,83,154,292,373-374,425,453,455,461-519,523,580-717,721,763,768-771,809
+apps/api/src/catalog.ts
+  s_18af36afbb9b32::t_62b7a1f23347b3 20-21
+apps/api/src/db/schema.ts
+  s_18af36afbb9b32::t_5aa4bd9ec83534 39-40,83-84,90,92
+apps/api/src/lib/key-vault.test.ts
+  s_18af36afbb9b32::t_9327ca7e7ec56d 1-42
+apps/api/src/lib/key-vault.ts
+  s_18af36afbb9b32::t_e3da965b055997 1-88
+apps/api/src/payment-checks.ts
+  s_18af36afbb9b32::t_ca88e8837b2b30 11,18,20,122-124,169
+apps/api/src/routes/studio.ts
+  s_18af36afbb9b32::t_9766868b252a16 68
+apps/api/src/scripts/deploy-splitter.ts
+  s_18af36afbb9b32::t_3361ca06e99c24 42-67
+apps/api/src/settlement.test.ts
+  s_18af36afbb9b32::t_770f1d72455536 119-127,134,142-144,185-196,209,212,225-249,323-342
+apps/api/src/stellar-testnet.ts
+  s_18af36afbb9b32::t_08ac9e012d40c8 39-44,67,89-92,95-96,393-394,618,620-629,644,660,666-670,887,894,899-903,1238,1242,1244,1263-1264,1266-1271,1292-1295,1318-1319,1322-1327,1336,1367,1378,1387,1394,1397,1409-1412,1433-1441,1474-1478,1490
+apps/api/src/store.ts
+  s_18af36afbb9b32::t_97e1a0fcccbb0f 2,14-15,83,89-90,112-115,162,216-218,239-250,366,395,463,469-480,484-486,492,499,506-515,589,605,626,655-684,698
+apps/api/src/x402.ts
+  s_18af36afbb9b32::t_cd2d858df8ec33 153-155,157,161-165,167
+apps/web/src/components/CreatorStudio.tsx
+  s_18af36afbb9b32::t_335805e0d65bc6 1,104,106,118,122,508-509,600-602
+apps/web/src/lib/x402-client.ts
+  s_18af36afbb9b32::t_ea3324427ae08f 5,722-726,737-764,840-920,976,1020
+biome.json
+  s_18af36afbb9b32::t_bda527b8d29ec1 10
+docs/secrets-v1-spec.md
+  s_18af36afbb9b32::t_e402116cf7f30b 20,27,123
+docs/whisper-lock.md
+  s_18af36afbb9b32::t_a583a0b57f6459 1-81
+packages/shared/src/constants.ts
+  s_18af36afbb9b32::t_fe6f26ee5ed8b2 24-26
+prototypes/whisper/Cargo.toml
+  s_18af36afbb9b32::t_afae84a55b68c3 1-16
+prototypes/whisper/README.md
+  s_18af36afbb9b32::t_23d568c3a7ffae 1-5
+prototypes/whisper/src/lib.rs
+  s_18af36afbb9b32::t_d59bb48a8e5554 1-95
+prototypes/whisper/try-on-testnet.mts
+  s_18af36afbb9b32::t_7249389f18cfaa 1-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fdf26bf26c50a1123a4d313038e331d132adc0e4",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
