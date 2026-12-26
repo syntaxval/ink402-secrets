@@ -1,4 +1,4 @@
-import type { PasskeySigner, SessionKeySigner } from "@ink402/signers";
+import type { PasskeySigner } from "@ink402/signers";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AtSign,
@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Fingerprint,
   Loader2,
-  Mail,
   Search,
   ShieldCheck,
   X,
@@ -22,7 +21,7 @@ export interface AccountModalProps {
   open: boolean;
   onClose: () => void;
   activeAddress: string | null;
-  signer: SessionKeySigner | PasskeySigner | null;
+  signer: PasskeySigner | null;
   profile: UserProfile | null;
   onClaimed: (profile: UserProfile) => void;
 }
@@ -41,7 +40,6 @@ export function AccountModal({
 
   const [handleInput, setHandleInput] = useState(profile?.handle ?? "");
   const [displayName, setDisplayName] = useState(profile?.displayName ?? "");
-  const [email, setEmail] = useState(profile?.email ?? "");
   const [bio, setBio] = useState(profile?.bio ?? "");
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -57,7 +55,6 @@ export function AccountModal({
     if (profile) {
       setHandleInput(profile.handle ?? "");
       setDisplayName(profile.displayName ?? "");
-      setEmail(profile.email ?? "");
       setBio(profile.bio ?? "");
     }
   }, [profile]);
@@ -82,7 +79,6 @@ export function AccountModal({
         signer,
         handle: handleInput,
         displayName: displayName || undefined,
-        email: email || undefined,
         bio: bio || undefined,
       });
     },
@@ -223,24 +219,6 @@ export function AccountModal({
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="e.g. Alex Rivera"
                 className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="account-email" className="text-xs font-medium text-slate-300">
-              Recovery &amp; Notification Email{" "}
-              <span className="font-normal text-slate-500">(optional)</span>
-            </label>
-            <div className="relative">
-              <Mail className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-              <input
-                id="account-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com (keeps your download library recoverable)"
-                className="w-full rounded-xl border border-slate-700 bg-slate-900 py-2 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500"
               />
             </div>
           </div>

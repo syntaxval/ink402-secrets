@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -60,6 +61,36 @@ export const entitlements = pgTable(
   ],
 );
 
+/**
+ * One row per payment, written before the payment is sent to Stellar. If the server stops halfway,
+ * the row is how it finds the payment again and gives the buyer what they paid for.
+ */
+export const settlements = pgTable(
+  "settlements",
+  {
+    /** Hash of what the buyer signed. The same signed payment always has the same id. */
+    id: text("id").primaryKey(),
+    txHash: text("tx_hash").notNull(),
+    itemSlug: text("item_slug")
+      .notNull()
+      .references(() => items.slug, { onDelete: "cascade" }),
+    buyerAddress: text("buyer_address").notNull(),
+    payTo: text("pay_to").notNull(),
+    amountUsdc: text("amount_usdc").notNull(),
+    status: text("status").notNull(),
+    /** After this time Stellar can no longer accept the transaction. */
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    // A buyer can't pay twice for the same secret, even with two requests at the same moment.
+    uniqueIndex("settlements_one_per_buyer_uidx")
+      .on(table.itemSlug, table.buyerAddress)
+      .where(sql`status <> 'failed'`),
+    index("settlements_pending_idx").on(table.status, table.createdAt),
+  ],
+);
+
 export const autographs = pgTable(
   "autographs",
   {
@@ -87,7 +118,6 @@ export const userProfiles = pgTable(
     walletAddress: text("wallet_address").primaryKey(),
     handle: text("handle"),
     displayName: text("display_name"),
-    email: text("email"),
     bio: text("bio"),
     credentialId: text("credential_id"),
     publicKeyHex: text("public_key_hex"),

@@ -3,6 +3,9 @@
 > [!NOTE]
 > Living design notebook. We'll evolve this as we explore technical "fractals" and move it into a fresh repository's `docs/` folder once the concept and stack solidify.
 
+> [!WARNING]
+> This describes the original media version. Agent budgets and the budget vault are switched off. See the README for what runs today.
+
 ---
 
 ## 1. Core Vision

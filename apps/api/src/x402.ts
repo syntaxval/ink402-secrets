@@ -150,6 +150,19 @@ export function verifyEntitlementToken(
   }
 }
 
+/**
+ * Ties a payment to one secret and one buyer. The buyer signs this value as part of the payment,
+ * so a payment for one secret can never open another. Without the server's key, nobody can tell
+ * from the public ledger which secret a payment was for.
+ */
+export function paymentReference(itemSlug: string, buyerAddress: string) {
+  const digest = createHmac("sha256", ENTITLEMENT_SECRET)
+    .update(`payment|${itemSlug}|${buyerAddress}`)
+    .digest("hex");
+  // A splitter argument, and a classic memo, which can hold at most 28 bytes.
+  return { contractRef: `c:${digest.slice(0, 32)}`, memo: `ink402:${digest.slice(0, 21)}` };
+}
+
 export function stampContentWithAutograph(
   item: SeededCatalogItem,
   buyerAddress: string,

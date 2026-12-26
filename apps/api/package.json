@@ -19,11 +19,8 @@
     "@ink402/shared": "workspace:*",
     "@ink402/signers": "workspace:*",
     "@stellar/stellar-sdk": "^17.5.0",
-    "@x402/core": "^2.33.0",
-    "@x402/hono": "^2.33.0",
-    "@x402/stellar": "^2.33.0",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.23",
+    "hono": "^5.0.5",
     "postgres": "^4.2.0",
     "zod": "^4.6.7"
   },

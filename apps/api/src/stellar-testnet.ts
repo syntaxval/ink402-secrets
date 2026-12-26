@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   atomicUnitsToUsdc,
   getStellarExplorerContractUrl,
@@ -15,6 +15,7 @@ import {
   Keypair,
   Memo,
   Networks,
+  NotFoundError,
   nativeToScVal,
   Operation,
   rpc,
@@ -23,20 +24,42 @@ import {
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
-import type { Ink402Store } from "./store.js";
+import type { SeededCatalogItem } from "./catalog.js";
+import {
+  type CheckedPayment,
+  checkSignedPayment,
+  checkSplitterCall,
+  type ExpectedPayment,
+  requireContractCall,
+  requireOwnAuthorization,
+  requireSignerChange,
+  splitAmount,
+} from "./payment-checks.js";
+import type { Ink402Store, SettlementRecord } from "./store.js";
+import { type AutographRecord, paymentReference, stampContentWithAutograph } from "./x402.js";
 
 const HORIZON_TESTNET_URL =
   process.env.STELLAR_HORIZON_URL ?? "https://horizon-testnet.stellar.org";
 const SOROBAN_RPC_TESTNET_URL =
   process.env.STELLAR_SOROBAN_RPC_URL ?? "https://soroban-testnet.stellar.org";
 const FRIENDBOT_URL = "https://friendbot.stellar.org";
-const DEMO_BUYER_ROLE = "demo_buyer";
 const TREASURY_ROLE = "treasury";
 const SPLITTER_CONTRACT_ROLE = "contract:splitter";
-const BUDGET_VAULT_ROLE = "contract:budget_vault";
 const PASSKEY_WASM_ROLE = "wasm:passkey_account";
 const WEBAUTHN_RP_ID = process.env.WEBAUTHN_RP_ID ?? "localhost";
-const BPS_DENOMINATOR = 10_000n;
+
+// All in stroops (10 million stroops = 1 XLM). The bid is the most we offer per operation to get
+// into a busy ledger. Stellar charges the going rate, which is usually far lower.
+const FEE_BID = "100000";
+const MAX_CLASSIC_FEE = "200000";
+const MAX_PAYMENT_FEE = 1_000_000n;
+const MAX_ACCOUNT_FEE = 5_000_000n;
+
+/** How many relayer transactions may wait for their turn before we turn new ones away. */
+const MAX_RELAYER_QUEUE = 20;
+
+/** Leave a payment alone this long, because the request that sent it may still be waiting. */
+const RECONCILE_AFTER_MS = 45_000;
 
 export interface LiveDemoAccount {
   address: string;
@@ -45,7 +68,6 @@ export interface LiveDemoAccount {
   creationTxHash: string;
   assetCode: string;
   assetIssuer: string;
-  reused: boolean;
 }
 
 export interface LiveSplitSummary {
@@ -58,12 +80,10 @@ export interface LiveSplitSummary {
   tipUsdc: string;
 }
 
-export interface LiveSettlementResult {
-  txHash: string;
-  ledger: number;
+export interface SettledPurchase {
   settlementMs: number;
-  payer: string;
-  payTo: string;
+  stampedContent: string;
+  autograph: AutographRecord;
   amountUsdc: string;
   split?: LiveSplitSummary;
 }
@@ -78,8 +98,6 @@ export interface SplitterStatusInfo {
   maxFeeBps: number;
   totalVolumeUsdc: string;
   totalPayments: number;
-  budgetVaultContractId?: string | null;
-  budgetVaultExplorerUrl?: string | null;
   passkeyWasmHash?: string | null;
 }
 
@@ -208,21 +226,6 @@ export interface LedgerAccountStatus {
   assetIssuer: string;
 }
 
-export interface AgentBudgetStatus {
-  vaultContractId: string;
-  vaultExplorerUrl: string;
-  owner: string;
-  agent: string;
-  totalCapUsdc: string;
-  perTxCapUsdc: string;
-  spentUsdc: string;
-  remainingUsdc: string;
-  expiresAtLedger: number;
-  currentLedger: number;
-  active: boolean;
-  isExpired: boolean;
-}
-
 interface InitializedRelayer {
   relayerKeypair: Keypair;
   testUsdc: Asset;
@@ -231,7 +234,6 @@ interface InitializedRelayer {
   treasuryAddress: string | null;
   splitterContractId: string | null;
   splitterFeeBps: number;
-  budgetVaultContractId: string | null;
   passkeyWasmHash: string | null;
 }
 
@@ -241,6 +243,25 @@ export class AlreadyBoughtError extends Error {
     super("This wallet already bought this secret");
   }
 }
+
+/** This signed payment can't be used again. */
+export class PaymentUsedError extends Error {
+  constructor() {
+    super("This payment was already used. Sign in with your wallet to read what you bought.");
+  }
+}
+
+/** The payment may have gone through. The buyer must not pay again until we know. */
+export class PaymentPendingError extends Error {
+  constructor() {
+    super(
+      "Your payment was sent, but Stellar hasn't confirmed it yet. Don't pay again. Open this secret again in a minute.",
+    );
+  }
+}
+
+/** Stellar refused the transaction, so no money moved. */
+class TransactionRejectedError extends Error {}
 
 /**
  * Self-contained Stellar Testnet Relayer & Facilitator backed by Ink402Store (PostgreSQL):
@@ -253,6 +274,8 @@ export class StellarTestnetRelayer {
   private readonly sorobanRpc: rpc.Server;
   private readonly store: Ink402Store;
   private initPromise: Promise<InitializedRelayer> | null = null;
+  private relayerQueue: Promise<unknown> = Promise.resolve();
+  private relayerQueueLength = 0;
 
   constructor(
     store: Ink402Store,
@@ -375,13 +398,14 @@ export class StellarTestnetRelayer {
     // 3. Load persisted Soroban Ink402Splitter contract & treasury (if deployed)
     const savedTreasury = await this.store.getSystemAccount(TREASURY_ROLE);
     const savedSplitter = await this.store.getSystemAccount(SPLITTER_CONTRACT_ROLE);
-    const savedBudgetVault = await this.store.getSystemAccount(BUDGET_VAULT_ROLE);
     const savedPasskeyWasm = await this.store.getSystemAccount(PASSKEY_WASM_ROLE);
     const splitterContractId =
       process.env.INK402_SPLITTER_CONTRACT_ID ?? savedSplitter?.publicKey ?? null;
-    const splitterFeeBps = savedSplitter ? Number(savedSplitter.secretKey) || 200 : 200;
-    const budgetVaultContractId =
-      process.env.INK402_BUDGET_VAULT_CONTRACT_ID ?? savedBudgetVault?.publicKey ?? null;
+    // The fee is stored in the secretKey column. 0 is a valid fee.
+    const splitterFeeBps = savedSplitter ? Number(savedSplitter.secretKey) : 200;
+    if (!Number.isInteger(splitterFeeBps) || splitterFeeBps < 0) {
+      throw new Error(`Invalid saved splitter fee: ${savedSplitter?.secretKey}`);
+    }
     const passkeyWasmHash =
       process.env.INK402_PASSKEY_WASM_HASH ?? savedPasskeyWasm?.publicKey ?? null;
 
@@ -399,33 +423,63 @@ export class StellarTestnetRelayer {
       treasuryAddress: savedTreasury?.publicKey ?? null,
       splitterContractId,
       splitterFeeBps,
-      budgetVaultContractId,
       passkeyWasmHash,
     };
   }
 
-  private buildSaltedCommitment(itemSlug: string): { commitment: string; memo: string } {
-    const salt = randomBytes(16).toString("hex");
-    const digest = createHash("sha256").update(`ink402:${itemSlug}:${salt}`).digest("hex");
-    // Opaque 32-char commitment for Soroban contracts, 28-byte max memo for classic Ledger clear-sign
-    return {
-      commitment: `c:${digest.slice(0, 32)}`,
-      memo: `ink402:${digest.slice(0, 21)}`,
-    };
+  /**
+   * Run one relayer transaction at a time. Stellar numbers each account's transactions, so two
+   * sent at the same moment would get the same number and one would fail.
+   */
+  private async withRelayerAccount<T>(run: (account: Horizon.AccountResponse) => Promise<T>) {
+    if (this.relayerQueueLength >= MAX_RELAYER_QUEUE) {
+      throw new Error("The server is busy. Please try again in a minute.");
+    }
+    this.relayerQueueLength += 1;
+    const turn = this.relayerQueue.then(async () => {
+      const { relayerKeypair } = await this.requireInitialized();
+      return run(await this.horizon.loadAccount(relayerKeypair.publicKey()));
+    });
+    this.relayerQueue = turn.catch(() => undefined);
+    try {
+      return await turn;
+    } finally {
+      this.relayerQueueLength -= 1;
+    }
   }
 
-  private computeLocalSplit(
-    amountAtomic: bigint,
-    tipAtomic: bigint,
-    feeBps: number,
-  ): { creatorAtomic: bigint; feeAtomic: bigint; totalAtomic: bigint } {
-    const feeAtomic = (amountAtomic * BigInt(feeBps)) / BPS_DENOMINATOR;
-    const creatorAtomic = amountAtomic - feeAtomic + tipAtomic;
-    return {
-      creatorAtomic,
-      feeAtomic,
-      totalAtomic: amountAtomic + tipAtomic,
-    };
+  private requireInitialized(): Promise<InitializedRelayer> {
+    if (!this.initPromise) throw new Error("The relayer isn't initialized");
+    return this.initPromise;
+  }
+
+  /** Build, check the cost of, and sign one contract call paid for by the relayer. */
+  private async prepareAsRelayer(
+    account: Horizon.AccountResponse,
+    operation: xdr.Operation,
+    maxFee: bigint,
+  ): Promise<Transaction> {
+    const { relayerKeypair } = await this.requireInitialized();
+    const raw = new TransactionBuilder(account, {
+      fee: FEE_BID,
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(operation)
+      .setTimeout(90)
+      .build();
+    // This simulates the call, so a call that would fail never costs us a fee.
+    const prepared = await this.sorobanRpc.prepareTransaction(raw);
+    if (BigInt(prepared.fee) > maxFee) {
+      throw new Error("This transaction costs more than the server is willing to pay");
+    }
+    prepared.sign(relayerKeypair);
+    return prepared;
+  }
+
+  private callAsRelayer(operation: xdr.Operation, maxFee: bigint) {
+    return this.withRelayerAccount(async (account) =>
+      this.submitSorobanTx(await this.prepareAsRelayer(account, operation, maxFee)),
+    );
   }
 
   /**
@@ -469,72 +523,33 @@ export class StellarTestnetRelayer {
       maxFeeBps: Number(cfg.max_fee_bps),
       totalVolumeUsdc: atomicUnitsToUsdc(BigInt(cfg.total_volume)),
       totalPayments: Number(cfg.total_payments),
-      budgetVaultContractId: init.budgetVaultContractId,
-      budgetVaultExplorerUrl: init.budgetVaultContractId
-        ? getStellarExplorerContractUrl(STELLAR_NETWORKS.testnet, init.budgetVaultContractId)
-        : null,
       passkeyWasmHash: init.passkeyWasmHash,
     };
   }
 
-  /**
-   * Returns the persisted 500.00 USDC Testnet Demo Buyer wallet (instant!),
-   * or creates a brand-new 0-XLM Sponsored-Reserve account once if none exists (or fresh=true).
-   */
-  async getOrCreateDemoBuyer(
-    creatorSlugs: string[],
-    options: { fresh?: boolean; initialUsdc?: string } = {},
-  ): Promise<LiveDemoAccount> {
-    const initialUsdc = options.initialUsdc ?? "500.00";
+  /** Create a new funded test wallet. Its key goes only to the caller and is never stored. */
+  async createDemoBuyer(creatorSlugs: string[], initialUsdc: string): Promise<LiveDemoAccount> {
     const { relayerKeypair, testUsdc } = await this.ensureInitialized(creatorSlugs);
-
-    if (!options.fresh) {
-      const saved = await this.store.getSystemAccount(DEMO_BUYER_ROLE);
-      if (saved && (await this.accountExistsOnChain(saved.publicKey))) {
-        const balanceUsdc = await this.getUsdcBalance(saved.publicKey, creatorSlugs);
-        return {
-          address: saved.publicKey,
-          secretKey: saved.secretKey,
-          balanceUsdc,
-          creationTxHash: saved.creationTxHash ?? "",
-          assetCode: testUsdc.getCode(),
-          assetIssuer: relayerKeypair.publicKey(),
-          reused: true,
-        };
-      }
-    }
-
     const buyerKeypair = Keypair.random();
     const buyerPub = buyerKeypair.publicKey();
-    const relayerAccount = await this.horizon.loadAccount(relayerKeypair.publicKey());
 
-    const tx = new TransactionBuilder(relayerAccount, {
-      fee: "100000",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: buyerPub }))
-      .addOperation(Operation.createAccount({ destination: buyerPub, startingBalance: "0" }))
-      .addOperation(Operation.changeTrust({ source: buyerPub, asset: testUsdc }))
-      .addOperation(
-        Operation.payment({
-          destination: buyerPub,
-          asset: testUsdc,
-          amount: initialUsdc,
-        }),
-      )
-      .addOperation(Operation.endSponsoringFutureReserves({ source: buyerPub }))
-      .addMemo(Memo.text("ink402 demo wallet"))
-      .setTimeout(60)
-      .build();
-
-    tx.sign(relayerKeypair, buyerKeypair);
-    const result = await this.horizon.submitTransaction(tx);
-
-    await this.store.saveSystemAccount({
-      role: DEMO_BUYER_ROLE,
-      publicKey: buyerPub,
-      secretKey: buyerKeypair.secret(),
-      creationTxHash: result.hash,
+    const result = await this.withRelayerAccount((relayerAccount) => {
+      const tx = new TransactionBuilder(relayerAccount, {
+        fee: FEE_BID,
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: buyerPub }))
+        .addOperation(Operation.createAccount({ destination: buyerPub, startingBalance: "0" }))
+        .addOperation(Operation.changeTrust({ source: buyerPub, asset: testUsdc }))
+        .addOperation(
+          Operation.payment({ destination: buyerPub, asset: testUsdc, amount: initialUsdc }),
+        )
+        .addOperation(Operation.endSponsoringFutureReserves({ source: buyerPub }))
+        .addMemo(Memo.text("ink402 demo wallet"))
+        .setTimeout(60)
+        .build();
+      tx.sign(relayerKeypair, buyerKeypair);
+      return this.horizon.submitTransaction(tx);
     });
 
     return {
@@ -544,7 +559,6 @@ export class StellarTestnetRelayer {
       creationTxHash: result.hash,
       assetCode: testUsdc.getCode(),
       assetIssuer: relayerKeypair.publicKey(),
-      reused: false,
     };
   }
 
@@ -628,13 +642,9 @@ export class StellarTestnetRelayer {
     const buyerAccount = await this.horizon.loadAccount(params.buyerAddress);
     const amountAtomic = BigInt(usdcToAtomicUnits(params.amountUsdc));
     const tipAtomic = BigInt(usdcToAtomicUnits(params.tipUsdc ?? "0"));
-    const { creatorAtomic, feeAtomic } = this.computeLocalSplit(
-      amountAtomic,
-      tipAtomic,
-      init.splitterFeeBps,
-    );
+    const { creatorAtomic, feeAtomic } = splitAmount(amountAtomic, tipAtomic, init.splitterFeeBps);
 
-    const { commitment, memo } = this.buildSaltedCommitment(params.creatorSlug);
+    const { contractRef, memo } = paymentReference(params.creatorSlug, params.buyerAddress);
 
     // Clear-signed 2-op atomic split for Ledger Nano S v5.5 (no Hash/Blind signing needed!)
     // Classic payments can't reach a C... author, so those go through the splitter below.
@@ -690,7 +700,7 @@ export class StellarTestnetRelayer {
             new Address(usdcSacId).toScVal(),
             nativeToScVal(amountAtomic, { type: "i128" }),
             nativeToScVal(tipAtomic, { type: "i128" }),
-            nativeToScVal(commitment, { type: "string" }),
+            nativeToScVal(contractRef, { type: "string" }),
           ),
         )
         .setTimeout(90)
@@ -744,26 +754,27 @@ export class StellarTestnetRelayer {
   ): Promise<{ txHash: string; ledger: number; returnValue?: xdr.ScVal }> {
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
-      const txStatus = await this.sorobanRpc.getTransaction(txHash);
-      if (txStatus.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      // A failed lookup says nothing about the transaction, so keep asking.
+      const txStatus = await this.sorobanRpc.getTransaction(txHash).catch(() => null);
+      if (txStatus?.status === rpc.Api.GetTransactionStatus.SUCCESS) {
         return { txHash, ledger: txStatus.ledger, returnValue: txStatus.returnValue };
       }
-      if (txStatus.status === rpc.Api.GetTransactionStatus.FAILED) {
-        throw new Error(`Soroban transaction failed on-chain (hash=${txHash})`);
+      if (txStatus?.status === rpc.Api.GetTransactionStatus.FAILED) {
+        throw new TransactionRejectedError(`The transaction failed on Stellar (hash=${txHash})`);
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
 
-    throw new Error(`Timed out waiting for Soroban transaction finality (hash=${txHash})`);
+    throw new Error(`Timed out waiting for Stellar to confirm the transaction (hash=${txHash})`);
   }
 
   private async submitSorobanTx(
     tx: Transaction | ReturnType<typeof TransactionBuilder.buildFeeBumpTransaction>,
   ): Promise<{ txHash: string; ledger: number; returnValue?: xdr.ScVal }> {
     const sendRes = await this.sorobanRpc.sendTransaction(tx);
-    if (sendRes.status === "ERROR") {
-      throw new Error(
-        `Soroban RPC rejected transaction: ${sendRes.errorResult?.toXDR("base64") ?? sendRes.status}`,
+    if (sendRes.status === "ERROR" || sendRes.status === "TRY_AGAIN_LATER") {
+      throw new TransactionRejectedError(
+        `Stellar refused the transaction: ${sendRes.errorResult?.toXDR("base64") ?? sendRes.status}`,
       );
     }
     return this.waitForSorobanTx(sendRes.hash);
@@ -794,31 +805,22 @@ export class StellarTestnetRelayer {
     }
 
     const relayerPub = init.relayerKeypair.publicKey();
-    const salt = createHash("sha256").update(params.credentialId).digest();
+    // The key is part of the address, so nobody can take a buyer's address with another key.
+    const salt = createHash("sha256").update(params.credentialId).update(pubKeyBytes).digest();
 
     // 1. Deploy PasskeyAccount instance with constructor(public_key, credential_id)
-    const relayerAccount1 = await this.horizon.loadAccount(relayerPub);
-    const deployRaw = new TransactionBuilder(relayerAccount1, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        Operation.createCustomContract({
-          address: Address.fromString(relayerPub),
-          wasmHash: Buffer.from(init.passkeyWasmHash, "hex"),
-          salt,
-          constructorArgs: [
-            nativeToScVal(pubKeyBytes, { type: "bytes" }),
-            nativeToScVal(Buffer.from(params.credentialId, "utf8"), { type: "bytes" }),
-          ],
-        }),
-      )
-      .setTimeout(60)
-      .build();
-
-    const deployPrepared = await this.sorobanRpc.prepareTransaction(deployRaw);
-    deployPrepared.sign(init.relayerKeypair);
-    const deployResult = await this.submitSorobanTx(deployPrepared);
+    const deployResult = await this.callAsRelayer(
+      Operation.createCustomContract({
+        address: Address.fromString(relayerPub),
+        wasmHash: Buffer.from(init.passkeyWasmHash, "hex"),
+        salt,
+        constructorArgs: [
+          nativeToScVal(pubKeyBytes, { type: "bytes" }),
+          nativeToScVal(Buffer.from(params.credentialId, "utf8"), { type: "bytes" }),
+        ],
+      }),
+      MAX_ACCOUNT_FEE,
+    );
 
     if (!deployResult.returnValue) {
       throw new Error("PasskeyAccount deployment did not return contract address");
@@ -828,25 +830,14 @@ export class StellarTestnetRelayer {
     // 2. Mint initial Testnet USDC directly to the new C... Smart Account via USDC SAC
     const initialUsdc = params.initialUsdc ?? "500.00";
     const initialAtomic = BigInt(usdcToAtomicUnits(initialUsdc));
-    const relayerAccount2 = await this.horizon.loadAccount(relayerPub);
-    const sac = new Contract(init.usdcSacId);
-    const mintRaw = new TransactionBuilder(relayerAccount2, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        sac.call(
-          "mint",
-          new Address(contractId).toScVal(),
-          nativeToScVal(initialAtomic, { type: "i128" }),
-        ),
-      )
-      .setTimeout(60)
-      .build();
-
-    const mintPrepared = await this.sorobanRpc.prepareTransaction(mintRaw);
-    mintPrepared.sign(init.relayerKeypair);
-    const mintResult = await this.submitSorobanTx(mintPrepared);
+    const mintResult = await this.callAsRelayer(
+      new Contract(init.usdcSacId).call(
+        "mint",
+        new Address(contractId).toScVal(),
+        nativeToScVal(initialAtomic, { type: "i128" }),
+      ),
+      MAX_ACCOUNT_FEE,
+    );
 
     return {
       contractId,
@@ -879,13 +870,9 @@ export class StellarTestnetRelayer {
     const payTo = await this.resolvePayTo(params.creatorSlug, params.creatorSlugs);
     const amountAtomic = BigInt(usdcToAtomicUnits(params.amountUsdc));
     const tipAtomic = BigInt(usdcToAtomicUnits(params.tipUsdc ?? "0"));
-    const { creatorAtomic, feeAtomic } = this.computeLocalSplit(
-      amountAtomic,
-      tipAtomic,
-      init.splitterFeeBps,
-    );
+    const { creatorAtomic, feeAtomic } = splitAmount(amountAtomic, tipAtomic, init.splitterFeeBps);
 
-    const { commitment } = this.buildSaltedCommitment(params.creatorSlug);
+    const { contractRef } = paymentReference(params.creatorSlug, params.smartAccountAddress);
     const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
     const splitter = new Contract(init.splitterContractId);
     const simTx = new TransactionBuilder(relayerAccount, {
@@ -900,7 +887,7 @@ export class StellarTestnetRelayer {
           new Address(init.usdcSacId).toScVal(),
           nativeToScVal(amountAtomic, { type: "i128" }),
           nativeToScVal(tipAtomic, { type: "i128" }),
-          nativeToScVal(commitment, { type: "string" }),
+          nativeToScVal(contractRef, { type: "string" }),
         ),
       )
       .setTimeout(90)
@@ -1148,21 +1135,9 @@ export class StellarTestnetRelayer {
     };
     creatorSlugs: string[];
   }): Promise<{ txHash: string; explorerUrl: string; signers: PasskeySignerInfo[] }> {
-    const init = await this.ensureInitialized(params.creatorSlugs);
+    await this.ensureInitialized(params.creatorSlugs);
     const entry = xdr.SorobanAuthorizationEntry.fromXDR(params.authEntryXdr, "base64");
-    const rootFn = entry.rootInvocation.function;
-    if (rootFn.type !== "sorobanAuthorizedFunctionTypeContractFn") {
-      throw new Error("Authorization entry must invoke a Soroban contract function");
-    }
-    const invokeArgs = rootFn.contractFn;
-    const targetContract = Address.fromScAddress(invokeArgs.contractAddress).toString();
-    const fnName = invokeArgs.functionName.toString();
-    if (
-      targetContract !== params.contractId ||
-      (fnName !== "add_signer" && fnName !== "remove_signer")
-    ) {
-      throw new Error("Authorization does not target PasskeyAccount add_signer/remove_signer");
-    }
+    const call = requireSignerChange(entry, params.contractId);
 
     const accountSigScVal = params.ed25519
       ? buildEd25519SignatureScVal(params.ed25519)
@@ -1180,23 +1155,13 @@ export class StellarTestnetRelayer {
       Networks.TESTNET,
     );
 
-    const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
-    const rawTx = new TransactionBuilder(relayerAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        Operation.invokeHostFunction({
-          func: xdr.HostFunction.hostFunctionTypeInvokeContract(invokeArgs),
-          auth: [signedEntry],
-        }),
-      )
-      .setTimeout(60)
-      .build();
-
-    const preparedTx = await this.sorobanRpc.prepareTransaction(rawTx);
-    preparedTx.sign(init.relayerKeypair);
-    const { txHash } = await this.submitSorobanTx(preparedTx);
+    const { txHash } = await this.callAsRelayer(
+      Operation.invokeHostFunction({
+        func: xdr.HostFunction.hostFunctionTypeInvokeContract(call),
+        auth: [signedEntry],
+      }),
+      MAX_PAYMENT_FEE,
+    );
     const signers = await this.listPasskeySigners(params.contractId, params.creatorSlugs);
 
     return {
@@ -1207,169 +1172,279 @@ export class StellarTestnetRelayer {
   }
 
   /**
-   * Background $0-gas Stellar anchor for a cryptographically attested @handle -> wallet binding.
-   * Posts a lightweight manageData / memo-hash proof from the relayer so the attestation
-   * has a permanent, publicly verifiable Stellar ledger timestamp & explorer URL.
+   * Put a public timestamp on Stellar for a @handle claim: a hash in the memo of a transaction
+   * that does nothing else. It stores no data, because that would lock up relayer XLM per handle.
    */
   async anchorHandleAttestation(
     handle: string,
     walletAddress: string,
     creatorSlugs: string[],
   ): Promise<{ txHash: string; explorerUrl: string }> {
-    const init = await this.ensureInitialized(creatorSlugs);
-    const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
+    const { relayerKeypair } = await this.ensureInitialized(creatorSlugs);
     const commitment = createHash("sha256")
       .update(`ink402:handle:@${handle.toLowerCase()}:${walletAddress}`)
       .digest();
 
-    const tx = new TransactionBuilder(relayerAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        Operation.manageData({
-          name: `ink402:@${handle.toLowerCase()}`.slice(0, 64),
-          value: commitment,
-        }),
-      )
-      .addMemo(Memo.hash(commitment))
-      .setTimeout(30)
-      .build();
-
-    tx.sign(init.relayerKeypair);
-    const submitted = await this.horizon.submitTransaction(tx);
+    const submitted = await this.withRelayerAccount((relayerAccount) => {
+      const tx = new TransactionBuilder(relayerAccount, {
+        fee: FEE_BID,
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(Operation.bumpSequence({ bumpTo: "0" }))
+        .addMemo(Memo.hash(commitment))
+        .setTimeout(30)
+        .build();
+      tx.sign(relayerKeypair);
+      return this.horizon.submitTransaction(tx);
+    });
     return {
       txHash: submitted.hash,
       explorerUrl: getStellarExplorerTxUrl(STELLAR_NETWORKS.testnet, submitted.hash),
     };
   }
 
-  /**
-   * Attach a browser WebAuthn secp256r1 assertion to the SorobanAuthorizationEntry,
-   * verify it on-chain via PasskeyAccount.__check_auth, and settle Ink402Splitter.pay() gaslessly!
-   */
-  async settlePasskeyPayment(params: {
-    authEntryXdr: string;
-    webauthn: {
-      credentialId?: string;
-      signatureBase64: string;
-      authenticatorDataBase64: string;
-      clientDataJsonBase64: string;
+  private async expectedPayment(
+    item: SeededCatalogItem,
+    priceUsdc: string,
+    creatorSlugs: string[],
+  ): Promise<ExpectedPayment> {
+    const init = await this.ensureInitialized(creatorSlugs);
+    return {
+      itemSlug: item.slug,
+      payTo: await this.resolvePayTo(item.slug, creatorSlugs),
+      priceUsdc,
+      feeBps: init.splitterFeeBps,
+      usdc: init.testUsdc,
+      usdcContractId: init.usdcSacId,
+      splitterContractId: init.splitterContractId,
+      treasuryAddress: init.treasuryAddress,
     };
+  }
+
+  /** Settle a payment signed with a passkey. The smart account checks the signature on-chain. */
+  async settlePasskeyPayment(params: {
+    item: SeededCatalogItem;
+    priceUsdc: string;
+    authEntryXdr: string;
+    webauthn: Parameters<typeof buildWebAuthnSignatureScVal>[0];
     smartAccountAddress: string;
-    creatorSlug: string;
-    expectedAmountUsdc: string;
     signatureExpirationLedger: number;
     creatorSlugs: string[];
-  }): Promise<LiveSettlementResult> {
+  }): Promise<SettledPurchase> {
     const startedAt = Date.now();
-    const init = await this.ensureInitialized(params.creatorSlugs);
-    if (!init.splitterContractId || !init.treasuryAddress) {
-      throw new Error("Soroban Ink402Splitter is not configured on this server");
-    }
-
-    const expectedPayTo = await this.resolvePayTo(params.creatorSlug, params.creatorSlugs);
+    const expected = await this.expectedPayment(params.item, params.priceUsdc, params.creatorSlugs);
     const entry = xdr.SorobanAuthorizationEntry.fromXDR(params.authEntryXdr, "base64");
+    const { nonce } = requireOwnAuthorization(entry, params.smartAccountAddress);
+    const call = requireContractCall(entry);
+    const payment = checkSplitterCall(call, params.smartAccountAddress, expected);
 
-    // Verify rootInvocation targets Ink402Splitter.pay with exact expected payment parameters
-    const rootFn = entry.rootInvocation.function;
-    if (rootFn.type !== "sorobanAuthorizedFunctionTypeContractFn") {
-      throw new Error("Authorization entry must invoke a Soroban contract function");
-    }
-    const invokeArgs = rootFn.contractFn;
-    const targetContract = Address.fromScAddress(invokeArgs.contractAddress).toString();
-    if (targetContract !== init.splitterContractId) {
-      throw new Error("Authorization entry does not target Ink402Splitter");
-    }
-    if (invokeArgs.functionName.toString() !== "pay") {
-      throw new Error("Authorization entry must call Ink402Splitter.pay");
-    }
-    const [buyerSc, creatorSc, tokenSc, amountSc, tipSc] = invokeArgs.args;
-    if (invokeArgs.args.length !== 6 || !buyerSc || !creatorSc || !tokenSc || !amountSc || !tipSc) {
-      throw new Error("Expected 6 arguments in Ink402Splitter.pay authorization");
-    }
-
-    const buyerArg = String(scValToNative(buyerSc));
-    const creatorArg = String(scValToNative(creatorSc));
-    const tokenArg = String(scValToNative(tokenSc));
-    const amountAtomic = BigInt(scValToNative(amountSc));
-    const tipAtomic = BigInt(scValToNative(tipSc));
-
-    if (buyerArg !== params.smartAccountAddress) {
-      throw new Error("Authorization buyer does not match Passkey Smart Account");
-    }
-    if (creatorArg !== expectedPayTo) {
-      throw new Error("Authorization creator does not match item payTo");
-    }
-    if (tokenArg !== init.usdcSacId) {
-      throw new Error("Authorization token does not match Testnet USDC SAC");
-    }
-    if (amountAtomic !== BigInt(usdcToAtomicUnits(params.expectedAmountUsdc))) {
-      throw new Error("Authorization amount does not match required 402 price");
-    }
-    if (tipAtomic < 0n) {
-      throw new Error("Tip amount cannot be negative");
-    }
-
-    // Build AccountSignature::WebAuthn Soroban ScVal (v2 with credential_id, or v1 fallback)
-    const webAuthnSigScVal = buildWebAuthnSignatureScVal(params.webauthn);
-
+    const signatureScVal = buildWebAuthnSignatureScVal(params.webauthn);
     const signedEntry = await authorizeEntry(
       entry,
-      async () => ({ signatureScVal: webAuthnSigScVal }),
+      async () => ({ signatureScVal }),
       params.signatureExpirationLedger,
       Networks.TESTNET,
     );
-
-    const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
-    const invokeOp = Operation.invokeHostFunction({
-      func: xdr.HostFunction.hostFunctionTypeInvokeContract(invokeArgs),
+    const operation = Operation.invokeHostFunction({
+      func: xdr.HostFunction.hostFunctionTypeInvokeContract(call),
       auth: [signedEntry],
     });
 
-    const rawTx = new TransactionBuilder(relayerAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(invokeOp)
-      .setTimeout(90)
-      .build();
+    return this.withRelayerAccount(async (account) => {
+      const tx = await this.prepareAsRelayer(account, operation, MAX_PAYMENT_FEE);
+      // The simulation passed, so the passkey signature is real and its nonce is unused.
+      if (await this.store.getEntitlement(params.item.slug, payment.payer)) {
+        throw new AlreadyBoughtError(payment.payer);
+      }
+      // A smart account accepts each nonce once, so it identifies the payment.
+      const id = `passkey:${payment.payer}:${nonce}`;
+      return this.payOnce({
+        id,
+        tx,
+        validUntil: tx,
+        item: params.item,
+        expected,
+        payment,
+        startedAt,
+      });
+    });
+  }
 
-    // prepareTransaction simulates the full PasskeyAccount.__check_auth + secp256r1_verify!
-    const preparedTx = await this.sorobanRpc.prepareTransaction(rawTx);
-    // The simulation passed, so the passkey signature is real and its nonce is unused.
-    if (await this.store.getEntitlement(params.creatorSlug, params.smartAccountAddress)) {
-      throw new AlreadyBoughtError(params.smartAccountAddress);
+  /** Settle a payment transaction signed by a G... wallet. The relayer only pays the fee. */
+  async settleSignedPayment(params: {
+    item: SeededCatalogItem;
+    priceUsdc: string;
+    signedTransactionXdr: string;
+    creatorSlugs: string[];
+  }): Promise<SettledPurchase> {
+    const startedAt = Date.now();
+    const { relayerKeypair } = await this.ensureInitialized(params.creatorSlugs);
+    const expected = await this.expectedPayment(params.item, params.priceUsdc, params.creatorSlugs);
+    const signed = TransactionBuilder.fromXDR(params.signedTransactionXdr, Networks.TESTNET);
+    if (!(signed instanceof Transaction)) {
+      throw new Error("Expected a standard inner Stellar Transaction XDR");
     }
-    preparedTx.sign(init.relayerKeypair);
+    const payment = checkSignedPayment(signed, expected);
+    if (BigInt(signed.fee) > MAX_PAYMENT_FEE) {
+      throw new Error("This transaction costs more than the server is willing to pay");
+    }
+    await this.stopIfAlreadyBought(params.item.slug, signed);
 
-    const submitted = await this.submitSorobanTx(preparedTx);
-    const { creatorAtomic, feeAtomic } = this.computeLocalSplit(
-      amountAtomic,
-      tipAtomic,
-      init.splitterFeeBps,
+    // Find out for free if the payment would fail. Once sent, a failed payment costs us a fee.
+    const affordable = payment.viaContract
+      ? rpc.Api.isSimulationSuccess(await this.sorobanRpc.simulateTransaction(signed))
+      : Number(await this.getUsdcBalance(payment.payer, params.creatorSlugs)) >=
+        Number(atomicUnitsToUsdc(payment.creatorAtomic + payment.feeAtomic));
+    if (!affordable) {
+      throw new Error("The payment would fail. Check that this wallet has enough USDC.");
+    }
+
+    const tx = TransactionBuilder.buildFeeBumpTransaction(
+      relayerKeypair,
+      (BigInt(signed.fee) + BigInt(MAX_CLASSIC_FEE)).toString(),
+      signed,
+      Networks.TESTNET,
     );
+    tx.sign(relayerKeypair);
+    const id = Buffer.from(signed.hash()).toString("hex");
+    return this.payOnce({
+      id,
+      tx,
+      validUntil: signed,
+      item: params.item,
+      expected,
+      payment,
+      startedAt,
+    });
+  }
 
-    return {
-      txHash: submitted.txHash,
-      ledger: submitted.ledger,
-      settlementMs: Date.now() - startedAt,
-      payer: params.smartAccountAddress,
-      payTo: expectedPayTo,
-      amountUsdc: params.expectedAmountUsdc,
-      split: {
-        splitterContractId: init.splitterContractId,
-        splitterExplorerUrl: getStellarExplorerContractUrl(
-          STELLAR_NETWORKS.testnet,
-          init.splitterContractId,
-        ),
-        treasuryAddress: init.treasuryAddress,
-        feeBps: init.splitterFeeBps,
-        creatorAmountUsdc: atomicUnitsToUsdc(creatorAtomic),
-        feeAmountUsdc: atomicUnitsToUsdc(feeAtomic),
-        tipUsdc: atomicUnitsToUsdc(tipAtomic),
-      },
+  /**
+   * Send a checked payment and record the purchase. The payment is saved before it's sent, so if
+   * anything goes wrong after that, `reconcilePendingPayments` still finishes the purchase.
+   */
+  private async payOnce(params: {
+    id: string;
+    tx: Transaction | ReturnType<typeof TransactionBuilder.buildFeeBumpTransaction>;
+    validUntil: Transaction;
+    item: SeededCatalogItem;
+    expected: ExpectedPayment;
+    payment: CheckedPayment;
+    startedAt: number;
+  }): Promise<SettledPurchase> {
+    const { item, expected, payment } = params;
+    const settlement: SettlementRecord = {
+      id: params.id,
+      txHash: Buffer.from(params.tx.hash()).toString("hex"),
+      itemSlug: item.slug,
+      buyerAddress: payment.payer,
+      payTo: expected.payTo,
+      amountUsdc: expected.priceUsdc,
+      expiresAtIso: new Date(Number(params.validUntil.timeBounds?.maxTime) * 1000).toISOString(),
     };
+    const claim = await this.store.claimSettlement(settlement);
+    if (claim === "used") throw new PaymentUsedError();
+    if (claim !== "claimed") throw new PaymentPendingError();
+
+    let recorded: Awaited<ReturnType<typeof this.recordPurchase>>;
+    try {
+      await this.submitSorobanTx(params.tx);
+      recorded = await this.recordPurchase(settlement, item);
+    } catch (err) {
+      if (err instanceof TransactionRejectedError) {
+        await this.store.failSettlement(settlement.id);
+        throw err;
+      }
+      console.error(`[ink402] Payment ${settlement.txHash} is unconfirmed:`, err);
+      throw new PaymentPendingError();
+    }
+
+    const { splitterContractId, treasuryAddress } = expected;
+    return {
+      ...recorded,
+      settlementMs: Date.now() - params.startedAt,
+      amountUsdc: expected.priceUsdc,
+      split:
+        splitterContractId && treasuryAddress
+          ? {
+              splitterContractId,
+              splitterExplorerUrl: getStellarExplorerContractUrl(
+                STELLAR_NETWORKS.testnet,
+                splitterContractId,
+              ),
+              treasuryAddress,
+              feeBps: expected.feeBps,
+              creatorAmountUsdc: atomicUnitsToUsdc(payment.creatorAtomic),
+              feeAmountUsdc: atomicUnitsToUsdc(payment.feeAtomic),
+              tipUsdc: atomicUnitsToUsdc(payment.tipAtomic),
+            }
+          : undefined,
+    };
+  }
+
+  private async recordPurchase(settlement: SettlementRecord, item: SeededCatalogItem) {
+    const { itemSlug, buyerAddress, txHash, amountUsdc } = settlement;
+    const { stampedContent, autographId, autographedSha256 } = stampContentWithAutograph(
+      item,
+      buyerAddress,
+      txHash,
+    );
+    const settledAtIso = new Date().toISOString();
+    const autograph: AutographRecord = {
+      autographId,
+      itemSlug,
+      creatorAddress: settlement.payTo,
+      buyerAddress,
+      txHash,
+      originalSha256: item.originalSha256,
+      autographedSha256,
+      tier: item.autographTier,
+      settledAtIso,
+    };
+    const saved = await this.store.completeSettlement(settlement.id, autograph, {
+      itemSlug,
+      buyerAddress,
+      txHash,
+      nonce: settlement.id,
+      amountUsdc,
+      autographId,
+      grantedAtIso: settledAtIso,
+    });
+    if (!saved) throw new Error("The purchase was already recorded");
+    return { stampedContent, autograph };
+  }
+
+  /** Finish payments whose outcome we never saw, for example because the server stopped. */
+  async reconcilePendingPayments(): Promise<void> {
+    const pending = await this.store.listPendingSettlements(
+      new Date(Date.now() - RECONCILE_AFTER_MS),
+    );
+    for (const settlement of pending) {
+      try {
+        const outcome = await this.lookUpOutcome(settlement);
+        if (outcome === "failed") await this.store.failSettlement(settlement.id);
+        if (outcome !== "paid") continue;
+        const item = await this.store.getItemBySlug(settlement.itemSlug);
+        if (item) await this.recordPurchase(settlement, item);
+      } catch (err) {
+        console.error(`[ink402] Could not check payment ${settlement.txHash}:`, err);
+      }
+    }
+  }
+
+  private async lookUpOutcome(
+    settlement: SettlementRecord,
+  ): Promise<"paid" | "failed" | "unknown"> {
+    // Read the ledger clock before the lookup. A payment that is missing after its deadline
+    // has passed on the ledger itself can never arrive.
+    const latest = await this.horizon.ledgers().order("desc").limit(1).call();
+    const ledgerTime = new Date(latest.records[0]?.closed_at ?? 0).getTime();
+    try {
+      const found = await this.horizon.transactions().transaction(settlement.txHash).call();
+      return found.successful ? "paid" : "failed";
+    } catch (err) {
+      if (!(err instanceof NotFoundError)) throw err;
+      return ledgerTime > new Date(settlement.expiresAtIso).getTime() ? "failed" : "unknown";
+    }
   }
 
   async getLedgerStatus(address: string, creatorSlugs: string[]): Promise<LedgerAccountStatus> {
@@ -1448,375 +1523,37 @@ export class StellarTestnetRelayer {
       throw new Error("Invalid Ledger-signed trustline transaction");
     }
 
+    const [operation] = parsed.operations;
+    if (
+      parsed.operations.length !== 1 ||
+      operation?.type !== "changeTrust" ||
+      !(operation.line instanceof Asset) ||
+      !operation.line.equals(testUsdc)
+    ) {
+      throw new Error("Expected a transaction that only enables test USDC");
+    }
+
     const trustRes = await this.horizon.submitTransaction(parsed);
 
     const amount = params.initialUsdc ?? "500.00";
-    const relayerAccount = await this.horizon.loadAccount(relayerKeypair.publicKey());
-    const fundTx = new TransactionBuilder(relayerAccount, {
-      fee: "100000",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        Operation.payment({
-          destination: params.address,
-          asset: testUsdc,
-          amount,
-        }),
-      )
-      .addMemo(Memo.text("ink402:ledger-faucet"))
-      .setTimeout(60)
-      .build();
-    fundTx.sign(relayerKeypair);
-    const fundRes = await this.horizon.submitTransaction(fundTx);
+    const fundRes = await this.withRelayerAccount((relayerAccount) => {
+      const fundTx = new TransactionBuilder(relayerAccount, {
+        fee: FEE_BID,
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(Operation.payment({ destination: params.address, asset: testUsdc, amount }))
+        .addMemo(Memo.text("ink402:ledger-faucet"))
+        .setTimeout(60)
+        .build();
+      fundTx.sign(relayerKeypair);
+      return this.horizon.submitTransaction(fundTx);
+    });
 
     const balanceUsdc = await this.getUsdcBalance(params.address, params.creatorSlugs);
     return {
       trustlineTxHash: trustRes.hash,
       fundTxHash: fundRes.hash,
       balanceUsdc,
-    };
-  }
-
-  /**
-   * Step 1 of Ledger-governed AI Agent Budget: build a clear-signed Ledger payment funding
-   * the budget cap (works natively on Nano S v5.5 without blind signing!).
-   */
-  async prepareBudgetApprovalTx(params: {
-    ledgerAddress: string;
-    totalCapUsdc: string;
-    perTxCapUsdc: string;
-    creatorSlugs: string[];
-  }): Promise<{ unsignedTxXdr: string; networkPassphrase: string; vaultContractId: string }> {
-    const init = await this.ensureInitialized(params.creatorSlugs);
-    if (!init.budgetVaultContractId) {
-      throw new Error("Ink402BudgetVault is not deployed. Run deploy-budget-vault.ts.");
-    }
-    const ledgerAccount = await this.horizon.loadAccount(params.ledgerAddress);
-    const memo = `ink402:cap:${params.perTxCapUsdc}`.slice(0, 28);
-    const tx = new TransactionBuilder(ledgerAccount, {
-      fee: "0",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        Operation.payment({
-          destination: init.relayerKeypair.publicKey(),
-          asset: init.testUsdc,
-          amount: params.totalCapUsdc,
-        }),
-      )
-      .addMemo(Memo.text(memo))
-      .setTimeout(120)
-      .build();
-
-    return {
-      unsignedTxXdr: tx.toXDR(),
-      networkPassphrase: Networks.TESTNET,
-      vaultContractId: init.budgetVaultContractId,
-    };
-  }
-
-  /**
-   * Step 2 of Ledger-governed AI Agent Budget: settle the Ledger-signed approval tx,
-   * create a 0-XLM sponsored agent session account, and lock the USDC cap in Soroban BudgetVault!
-   */
-  async activateBudgetVault(params: {
-    signedApprovalTxXdr: string;
-    ledgerAddress: string;
-    totalCapUsdc: string;
-    perTxCapUsdc: string;
-    durationHours: number;
-    creatorSlugs: string[];
-  }): Promise<{
-    vaultContractId: string;
-    vaultExplorerUrl: string;
-    approvalTxHash: string;
-    createTxHash: string;
-    createExplorerUrl: string;
-    agentAddress: string;
-    agentSecretKey: string;
-    policy: AgentBudgetStatus;
-  }> {
-    const init = await this.ensureInitialized(params.creatorSlugs);
-    if (!init.budgetVaultContractId) {
-      throw new Error("Ink402BudgetVault is not deployed.");
-    }
-
-    const parsed = TransactionBuilder.fromXDR(params.signedApprovalTxXdr, Networks.TESTNET);
-    if (!(parsed instanceof Transaction) || parsed.source !== params.ledgerAddress) {
-      throw new Error("Approval transaction must be signed by the connected Ledger account");
-    }
-    const op = parsed.operations[0];
-    if (
-      parsed.operations.length !== 1 ||
-      op?.type !== "payment" ||
-      op.destination !== init.relayerKeypair.publicKey() ||
-      BigInt(usdcToAtomicUnits(op.amount)) !== BigInt(usdcToAtomicUnits(params.totalCapUsdc))
-    ) {
-      throw new Error("Approval transaction does not match requested budget cap");
-    }
-
-    // 1. Submit Ledger-signed funding tx via gasless FeeBump
-    const feeBump = TransactionBuilder.buildFeeBumpTransaction(
-      init.relayerKeypair,
-      "200000",
-      parsed,
-      Networks.TESTNET,
-    );
-    feeBump.sign(init.relayerKeypair);
-    const approvalRes = await this.horizon.submitTransaction(feeBump);
-
-    // 2. Provision a 0-XLM sponsored account for the scoped AI Agent Session Key
-    const agentKeypair = Keypair.random();
-    const agentPub = agentKeypair.publicKey();
-    const relayerPub = init.relayerKeypair.publicKey();
-    const relayerAcc1 = await this.horizon.loadAccount(relayerPub);
-    const agentSetupTx = new TransactionBuilder(relayerAcc1, {
-      fee: "100000",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: agentPub }))
-      .addOperation(Operation.createAccount({ destination: agentPub, startingBalance: "0" }))
-      .addOperation(Operation.endSponsoringFutureReserves({ source: agentPub }))
-      .setTimeout(60)
-      .build();
-    agentSetupTx.sign(init.relayerKeypair, agentKeypair);
-    await this.horizon.submitTransaction(agentSetupTx);
-
-    // 3. Call Ink402BudgetVault.create_budget() on Soroban Testnet
-    const latestLedger = (await this.sorobanRpc.getLatestLedger()).sequence;
-    const ledgersDuration = Math.max(120, Math.round(params.durationHours * 720));
-    const expiresAtLedger = latestLedger + ledgersDuration;
-    const totalCapAtomic = BigInt(usdcToAtomicUnits(params.totalCapUsdc));
-    const perTxCapAtomic = BigInt(usdcToAtomicUnits(params.perTxCapUsdc));
-
-    const relayerAcc2 = await this.horizon.loadAccount(relayerPub);
-    const vault = new Contract(init.budgetVaultContractId);
-    const createRaw = new TransactionBuilder(relayerAcc2, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        vault.call(
-          "create_budget",
-          new Address(relayerPub).toScVal(),
-          new Address(params.ledgerAddress).toScVal(),
-          new Address(agentPub).toScVal(),
-          new Address(init.usdcSacId).toScVal(),
-          nativeToScVal(totalCapAtomic, { type: "i128" }),
-          nativeToScVal(perTxCapAtomic, { type: "i128" }),
-          nativeToScVal(expiresAtLedger, { type: "u32" }),
-        ),
-      )
-      .setTimeout(60)
-      .build();
-
-    const createPrepared = await this.sorobanRpc.prepareTransaction(createRaw);
-    createPrepared.sign(init.relayerKeypair);
-    const createRes = await this.submitSorobanTx(createPrepared);
-
-    const policy: AgentBudgetStatus = {
-      vaultContractId: init.budgetVaultContractId,
-      vaultExplorerUrl: getStellarExplorerContractUrl(
-        STELLAR_NETWORKS.testnet,
-        init.budgetVaultContractId,
-      ),
-      owner: params.ledgerAddress,
-      agent: agentPub,
-      totalCapUsdc: params.totalCapUsdc,
-      perTxCapUsdc: params.perTxCapUsdc,
-      spentUsdc: "0.00",
-      remainingUsdc: params.totalCapUsdc,
-      expiresAtLedger,
-      currentLedger: latestLedger,
-      active: true,
-      isExpired: false,
-    };
-
-    return {
-      vaultContractId: init.budgetVaultContractId,
-      vaultExplorerUrl: policy.vaultExplorerUrl,
-      approvalTxHash: approvalRes.hash,
-      createTxHash: createRes.txHash,
-      createExplorerUrl: getStellarExplorerTxUrl(STELLAR_NETWORKS.testnet, createRes.txHash),
-      agentAddress: agentPub,
-      agentSecretKey: agentKeypair.secret(),
-      policy,
-    };
-  }
-
-  async getBudgetPolicy(
-    agentAddress: string,
-    creatorSlugs: string[],
-  ): Promise<AgentBudgetStatus | null> {
-    const init = await this.ensureInitialized(creatorSlugs);
-    if (!init.budgetVaultContractId) return null;
-
-    const relayerAccount = await this.horizon.loadAccount(init.relayerKeypair.publicKey());
-    const vault = new Contract(init.budgetVaultContractId);
-    const simTx = new TransactionBuilder(relayerAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(vault.call("get_budget", new Address(agentAddress).toScVal()))
-      .setTimeout(30)
-      .build();
-
-    const sim = await this.sorobanRpc.simulateTransaction(simTx);
-    if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) return null;
-    const raw = scValToNative(sim.result.retval) as {
-      owner: string;
-      agent: string;
-      total_cap: bigint;
-      per_tx_cap: bigint;
-      spent: bigint;
-      expires_at_ledger: number;
-      active: boolean;
-    } | null;
-    if (!raw) return null;
-
-    const totalCap = BigInt(raw.total_cap);
-    const spent = BigInt(raw.spent);
-    const remaining = totalCap > spent ? totalCap - spent : 0n;
-    const currentLedger = sim.latestLedger;
-    const expiresAtLedger = Number(raw.expires_at_ledger);
-
-    return {
-      vaultContractId: init.budgetVaultContractId,
-      vaultExplorerUrl: getStellarExplorerContractUrl(
-        STELLAR_NETWORKS.testnet,
-        init.budgetVaultContractId,
-      ),
-      owner: raw.owner,
-      agent: raw.agent,
-      totalCapUsdc: atomicUnitsToUsdc(totalCap),
-      perTxCapUsdc: atomicUnitsToUsdc(BigInt(raw.per_tx_cap)),
-      spentUsdc: atomicUnitsToUsdc(spent),
-      remainingUsdc: atomicUnitsToUsdc(remaining),
-      expiresAtLedger,
-      currentLedger,
-      active: Boolean(raw.active),
-      isExpired: currentLedger > expiresAtLedger,
-    };
-  }
-
-  async buildAgentVaultSpendTx(params: {
-    agentAddress: string;
-    creatorSlug: string;
-    amountUsdc: string;
-    tipUsdc?: string;
-    creatorSlugs: string[];
-  }): Promise<{
-    innerTxXdr?: string;
-    networkPassphrase: string;
-    payTo: string;
-    assetContractId: string;
-    budgetVaultContractId: string;
-    treasuryAddress: string;
-    feeBps: number;
-    creatorAmountUsdc: string;
-    feeAmountUsdc: string;
-    escalationReason?: string;
-  }> {
-    const init = await this.ensureInitialized(params.creatorSlugs);
-    if (!init.budgetVaultContractId || !init.treasuryAddress) {
-      throw new Error("Ink402BudgetVault is not configured");
-    }
-
-    const payTo = await this.resolvePayTo(params.creatorSlug, params.creatorSlugs);
-    const amountAtomic = BigInt(usdcToAtomicUnits(params.amountUsdc));
-    const tipAtomic = BigInt(usdcToAtomicUnits(params.tipUsdc ?? "0"));
-    const totalAtomic = amountAtomic + tipAtomic;
-    const { creatorAtomic, feeAtomic } = this.computeLocalSplit(
-      amountAtomic,
-      tipAtomic,
-      init.splitterFeeBps,
-    );
-
-    const policy = await this.getBudgetPolicy(params.agentAddress, params.creatorSlugs);
-    if (!policy?.active) {
-      return {
-        networkPassphrase: Networks.TESTNET,
-        payTo,
-        assetContractId: init.usdcSacId,
-        budgetVaultContractId: init.budgetVaultContractId,
-        treasuryAddress: init.treasuryAddress,
-        feeBps: init.splitterFeeBps,
-        creatorAmountUsdc: atomicUnitsToUsdc(creatorAtomic),
-        feeAmountUsdc: atomicUnitsToUsdc(feeAtomic),
-        escalationReason: "No active on-chain BudgetVault policy — approve with Ledger",
-      };
-    }
-    if (policy.isExpired) {
-      return {
-        networkPassphrase: Networks.TESTNET,
-        payTo,
-        assetContractId: init.usdcSacId,
-        budgetVaultContractId: init.budgetVaultContractId,
-        treasuryAddress: init.treasuryAddress,
-        feeBps: init.splitterFeeBps,
-        creatorAmountUsdc: atomicUnitsToUsdc(creatorAtomic),
-        feeAmountUsdc: atomicUnitsToUsdc(feeAtomic),
-        escalationReason: "Agent budget expired on-chain — renew or approve with Ledger",
-      };
-    }
-    if (totalAtomic > BigInt(usdcToAtomicUnits(policy.perTxCapUsdc))) {
-      return {
-        networkPassphrase: Networks.TESTNET,
-        payTo,
-        assetContractId: init.usdcSacId,
-        budgetVaultContractId: init.budgetVaultContractId,
-        treasuryAddress: init.treasuryAddress,
-        feeBps: init.splitterFeeBps,
-        creatorAmountUsdc: atomicUnitsToUsdc(creatorAtomic),
-        feeAmountUsdc: atomicUnitsToUsdc(feeAtomic),
-        escalationReason: `Price (${atomicUnitsToUsdc(totalAtomic)} USDC) exceeds Agent per-tx cap (${policy.perTxCapUsdc} USDC) — Ledger hardware approval required`,
-      };
-    }
-    if (totalAtomic > BigInt(usdcToAtomicUnits(policy.remainingUsdc))) {
-      return {
-        networkPassphrase: Networks.TESTNET,
-        payTo,
-        assetContractId: init.usdcSacId,
-        budgetVaultContractId: init.budgetVaultContractId,
-        treasuryAddress: init.treasuryAddress,
-        feeBps: init.splitterFeeBps,
-        creatorAmountUsdc: atomicUnitsToUsdc(creatorAtomic),
-        feeAmountUsdc: atomicUnitsToUsdc(feeAtomic),
-        escalationReason: `Price exceeds remaining Agent budget (${policy.remainingUsdc} USDC) — Ledger hardware approval required`,
-      };
-    }
-
-    const { commitment } = this.buildSaltedCommitment(params.creatorSlug);
-    const agentAccount = await this.horizon.loadAccount(params.agentAddress);
-    const vault = new Contract(init.budgetVaultContractId);
-    const rawTx = new TransactionBuilder(agentAccount, {
-      fee: "100",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        vault.call(
-          "spend",
-          new Address(params.agentAddress).toScVal(),
-          new Address(payTo).toScVal(),
-          nativeToScVal(amountAtomic, { type: "i128" }),
-          nativeToScVal(tipAtomic, { type: "i128" }),
-          nativeToScVal(commitment, { type: "string" }),
-        ),
-      )
-      .setTimeout(90)
-      .build();
-
-    const preparedTx = await this.sorobanRpc.prepareTransaction(rawTx);
-    return {
-      innerTxXdr: preparedTx.toXDR(),
-      networkPassphrase: Networks.TESTNET,
-      payTo,
-      assetContractId: init.usdcSacId,
-      budgetVaultContractId: init.budgetVaultContractId,
-      treasuryAddress: init.treasuryAddress,
-      feeBps: init.splitterFeeBps,
-      creatorAmountUsdc: atomicUnitsToUsdc(creatorAtomic),
-      feeAmountUsdc: atomicUnitsToUsdc(feeAtomic),
     };
   }
 
@@ -1831,284 +1568,8 @@ export class StellarTestnetRelayer {
     const isNext = BigInt(tx.sequence) === BigInt(account.sequenceNumber()) + 1n;
     const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
     if (!isNext || maxTime * 1000 <= Date.now()) {
-      throw new Error("This payment was already used or has expired");
+      throw new PaymentUsedError();
     }
     throw new AlreadyBoughtError(tx.source);
-  }
-
-  private async submitFeeBumpViaSorobanRpc(
-    feeBumpTx: ReturnType<typeof TransactionBuilder.buildFeeBumpTransaction>,
-  ): Promise<{ txHash: string; ledger: number }> {
-    const res = await this.submitSorobanTx(feeBumpTx);
-    return { txHash: res.txHash, ledger: res.ledger };
-  }
-
-  async settleGaslessPaymentXdr(params: {
-    signedInnerTxXdr: string;
-    creatorSlug: string;
-    expectedAmountUsdc: string;
-    creatorSlugs: string[];
-  }): Promise<LiveSettlementResult> {
-    const startedAt = Date.now();
-    const init = await this.ensureInitialized(params.creatorSlugs);
-    const { relayerKeypair, testUsdc, usdcSacId, splitterContractId, treasuryAddress } = init;
-    const expectedPayTo = await this.resolvePayTo(params.creatorSlug, params.creatorSlugs);
-
-    const parsed = TransactionBuilder.fromXDR(params.signedInnerTxXdr, Networks.TESTNET);
-    if (!(parsed instanceof Transaction)) {
-      throw new Error("Expected a standard inner Stellar Transaction XDR");
-    }
-
-    if (parsed.operations.length < 1 || parsed.operations.length > 2) {
-      throw new Error("Payment transaction must contain 1 or 2 operations");
-    }
-
-    const buyerKeypair = Keypair.fromPublicKey(parsed.source);
-    const txHashBytes = parsed.hash();
-    const hasValidBuyerSig = parsed.signatures.some((sig) =>
-      buyerKeypair.verify(txHashBytes, sig.signature),
-    );
-    if (!hasValidBuyerSig) {
-      throw new Error("Invalid or missing buyer Ed25519 signature on inner transaction");
-    }
-
-    const op = parsed.operations[0];
-
-    // Path A: Soroban Ink402Splitter.pay() or Ink402BudgetVault.spend()
-    if (op?.type === "invokeHostFunction" && parsed.operations.length === 1) {
-      if (op.func.type !== "hostFunctionTypeInvokeContract") {
-        throw new Error("Expected Soroban invokeContract host function");
-      }
-
-      const invokeArgs = op.func.invokeContract;
-      const targetContract = Address.fromScAddress(invokeArgs.contractAddress).toString();
-      const fnName = invokeArgs.functionName.toString();
-
-      // Path A1: Agent BudgetVault.spend(agent, creator, amount, tip, item_slug)
-      if (
-        init.budgetVaultContractId &&
-        targetContract === init.budgetVaultContractId &&
-        fnName === "spend"
-      ) {
-        if (!treasuryAddress) throw new Error("Treasury not configured");
-        const [agentSc, creatorSc, amountSc, tipSc] = invokeArgs.args;
-        if (invokeArgs.args.length !== 5 || !agentSc || !creatorSc || !amountSc || !tipSc) {
-          throw new Error("Expected 5 arguments for Ink402BudgetVault.spend");
-        }
-        const agentArg = String(scValToNative(agentSc));
-        const creatorArg = String(scValToNative(creatorSc));
-        const amountAtomic = BigInt(scValToNative(amountSc));
-        const tipAtomic = BigInt(scValToNative(tipSc));
-
-        if (agentArg !== parsed.source) {
-          throw new Error("Vault spend agent does not match transaction source");
-        }
-        if (creatorArg !== expectedPayTo) {
-          throw new Error("Vault spend creator does not match item payTo");
-        }
-        if (amountAtomic !== BigInt(usdcToAtomicUnits(params.expectedAmountUsdc))) {
-          throw new Error("Vault spend amount does not match required 402 price");
-        }
-        if (tipAtomic < 0n) {
-          throw new Error("Tip amount cannot be negative");
-        }
-
-        await this.stopIfAlreadyBought(params.creatorSlug, parsed);
-        const outerFee = (BigInt(parsed.fee) + 200_000n).toString();
-        const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
-          relayerKeypair,
-          outerFee,
-          parsed,
-          Networks.TESTNET,
-        );
-        feeBumpTx.sign(relayerKeypair);
-
-        const submitted = await this.submitFeeBumpViaSorobanRpc(feeBumpTx);
-        const { creatorAtomic, feeAtomic } = this.computeLocalSplit(
-          amountAtomic,
-          tipAtomic,
-          init.splitterFeeBps,
-        );
-
-        return {
-          txHash: submitted.txHash,
-          ledger: submitted.ledger,
-          settlementMs: Date.now() - startedAt,
-          payer: parsed.source,
-          payTo: expectedPayTo,
-          amountUsdc: params.expectedAmountUsdc,
-          split: {
-            splitterContractId: init.budgetVaultContractId,
-            splitterExplorerUrl: getStellarExplorerContractUrl(
-              STELLAR_NETWORKS.testnet,
-              init.budgetVaultContractId,
-            ),
-            treasuryAddress,
-            feeBps: init.splitterFeeBps,
-            creatorAmountUsdc: atomicUnitsToUsdc(creatorAtomic),
-            feeAmountUsdc: atomicUnitsToUsdc(feeAtomic),
-            tipUsdc: atomicUnitsToUsdc(tipAtomic),
-          },
-        };
-      }
-
-      // Path A2: Ink402Splitter.pay(buyer, creator, token, amount, tip, item_slug)
-      if (!splitterContractId || !treasuryAddress) {
-        throw new Error("Soroban Ink402Splitter is not configured on this server");
-      }
-      if (targetContract !== splitterContractId) {
-        throw new Error("Contract invocation does not target Ink402Splitter");
-      }
-      if (fnName !== "pay") {
-        throw new Error(`Unexpected splitter function "${fnName}" (expected "pay")`);
-      }
-
-      const [buyerSc, creatorSc, tokenSc, amountSc, tipSc] = invokeArgs.args;
-      if (
-        invokeArgs.args.length !== 6 ||
-        !buyerSc ||
-        !creatorSc ||
-        !tokenSc ||
-        !amountSc ||
-        !tipSc
-      ) {
-        throw new Error("Expected 6 arguments for Ink402Splitter.pay");
-      }
-
-      const buyerArg = String(scValToNative(buyerSc));
-      const creatorArg = String(scValToNative(creatorSc));
-      const tokenArg = String(scValToNative(tokenSc));
-      const amountAtomic = BigInt(scValToNative(amountSc));
-      const tipAtomic = BigInt(scValToNative(tipSc));
-
-      if (buyerArg !== parsed.source) {
-        throw new Error("Splitter buyer argument does not match transaction source");
-      }
-      if (creatorArg !== expectedPayTo) {
-        throw new Error("Splitter creator argument does not match item payTo address");
-      }
-      if (tokenArg !== usdcSacId) {
-        throw new Error("Splitter token argument does not match Testnet USDC SAC");
-      }
-
-      const expectedAtomic = BigInt(usdcToAtomicUnits(params.expectedAmountUsdc));
-      if (amountAtomic !== expectedAtomic) {
-        throw new Error("Splitter amount does not match required 402 price");
-      }
-      if (tipAtomic < 0n) {
-        throw new Error("Tip amount cannot be negative");
-      }
-
-      await this.stopIfAlreadyBought(params.creatorSlug, parsed);
-      const outerFee = (BigInt(parsed.fee) + 200_000n).toString();
-      const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
-        relayerKeypair,
-        outerFee,
-        parsed,
-        Networks.TESTNET,
-      );
-      feeBumpTx.sign(relayerKeypair);
-
-      const submitted = await this.submitFeeBumpViaSorobanRpc(feeBumpTx);
-      const { creatorAtomic, feeAtomic } = this.computeLocalSplit(
-        amountAtomic,
-        tipAtomic,
-        init.splitterFeeBps,
-      );
-
-      return {
-        txHash: submitted.txHash,
-        ledger: submitted.ledger,
-        settlementMs: Date.now() - startedAt,
-        payer: parsed.source,
-        payTo: expectedPayTo,
-        amountUsdc: params.expectedAmountUsdc,
-        split: {
-          splitterContractId,
-          splitterExplorerUrl: getStellarExplorerContractUrl(
-            STELLAR_NETWORKS.testnet,
-            splitterContractId,
-          ),
-          treasuryAddress,
-          feeBps: init.splitterFeeBps,
-          creatorAmountUsdc: atomicUnitsToUsdc(creatorAtomic),
-          feeAmountUsdc: atomicUnitsToUsdc(feeAtomic),
-          tipUsdc: atomicUnitsToUsdc(tipAtomic),
-        },
-      };
-    }
-
-    // Path B: Classic clear-signed 1-op or 2-op atomic split payment (Ledger Nano S v5.5!)
-    if (op?.type !== "payment") {
-      throw new Error("Transaction operation must be a Soroban call or payment");
-    }
-    if (op.destination !== expectedPayTo) {
-      throw new Error("Payment destination does not match creator payTo address");
-    }
-    if (
-      op.asset.getCode() !== testUsdc.getCode() ||
-      op.asset.getIssuer() !== testUsdc.getIssuer()
-    ) {
-      throw new Error("Payment asset does not match Testnet USDC");
-    }
-
-    const expectedBaseAtomic = BigInt(usdcToAtomicUnits(params.expectedAmountUsdc));
-    const creatorPaidAtomic = BigInt(usdcToAtomicUnits(op.amount));
-    let feePaidAtomic = 0n;
-
-    if (parsed.operations.length === 2) {
-      const feeOp = parsed.operations[1];
-      if (
-        feeOp?.type !== "payment" ||
-        !treasuryAddress ||
-        feeOp.destination !== treasuryAddress ||
-        feeOp.asset.getCode() !== testUsdc.getCode() ||
-        feeOp.asset.getIssuer() !== testUsdc.getIssuer()
-      ) {
-        throw new Error("Second operation must be the Testnet USDC treasury fee payment");
-      }
-      feePaidAtomic = BigInt(usdcToAtomicUnits(feeOp.amount));
-    }
-
-    const totalPaidAtomic = creatorPaidAtomic + feePaidAtomic;
-    if (totalPaidAtomic < expectedBaseAtomic) {
-      throw new Error("Payment amount is less than required 402 price");
-    }
-    const tipPaidAtomic = totalPaidAtomic - expectedBaseAtomic;
-
-    await this.stopIfAlreadyBought(params.creatorSlug, parsed);
-    const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
-      relayerKeypair,
-      "200000",
-      parsed,
-      Networks.TESTNET,
-    );
-    feeBumpTx.sign(relayerKeypair);
-
-    const submitted = await this.horizon.submitTransaction(feeBumpTx);
-
-    return {
-      txHash: submitted.hash,
-      ledger: submitted.ledger,
-      settlementMs: Date.now() - startedAt,
-      payer: parsed.source,
-      payTo: expectedPayTo,
-      amountUsdc: params.expectedAmountUsdc,
-      split:
-        splitterContractId && treasuryAddress && feePaidAtomic > 0n
-          ? {
-              splitterContractId,
-              splitterExplorerUrl: getStellarExplorerContractUrl(
-                STELLAR_NETWORKS.testnet,
-                splitterContractId,
-              ),
-              treasuryAddress,
-              feeBps: init.splitterFeeBps,
-              creatorAmountUsdc: atomicUnitsToUsdc(creatorPaidAtomic),
-              feeAmountUsdc: atomicUnitsToUsdc(feePaidAtomic),
-              tipUsdc: atomicUnitsToUsdc(tipPaidAtomic),
-            }
-          : undefined,
-    };
   }
 }

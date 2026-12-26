@@ -2,7 +2,7 @@
   "name": "ink402",
   "version": "0.1.0",
   "private": true,
-  "description": "Permissionless HTTP 402 content paywalls, forensic Autographs, and Ledger-governed budgets on Stellar",
+  "description": "Anonymous secrets for sale, paid with HTTP 402 on Stellar",
   "type": "module",
   "packageManager": "pnpm@11.28.11",
   "scripts": {

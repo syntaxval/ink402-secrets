@@ -1,6 +1,5 @@
 import type { LedgerHardwareStatus, LedgerWebHidSigner } from "@ink402/signers";
 import {
-  Bot,
   Check,
   ChevronDown,
   Compass,
@@ -18,8 +17,6 @@ import {
 import { useEffect, useRef } from "react";
 import type { ActiveWalletSummary, WalletMode } from "../lib/format.js";
 import type {
-  ActivatedAgentSession,
-  AgentBudgetPolicy,
   LedgerAccountStatus,
   PasskeyWalletState,
   SplitterStatus,
@@ -48,9 +45,6 @@ export interface NavbarProps {
   isProbingLedger: boolean;
   isConnectingLedger: boolean;
   onSelectLedger: () => void;
-  agentSession: ActivatedAgentSession | null;
-  agentPolicy: AgentBudgetPolicy | null;
-  onSelectAgent: () => void;
   onOpenHardwareVault: () => void;
   verifiedHandle?: string | null;
   onOpenAccountModal: () => void;
@@ -80,9 +74,6 @@ export function Navbar({
   isProbingLedger,
   isConnectingLedger,
   onSelectLedger,
-  agentSession,
-  agentPolicy,
-  onSelectAgent,
   onOpenHardwareVault,
   verifiedHandle,
   onOpenAccountModal,
@@ -203,9 +194,7 @@ export function Navbar({
                   ? "border-amber-400/40 bg-amber-400/10 text-amber-100 hover:border-amber-400/70"
                   : activeWalletSummary?.accent === "sky"
                     ? "border-sky-400/40 bg-sky-500/10 text-sky-100 hover:border-sky-400/70"
-                    : activeWalletSummary?.accent === "violet"
-                      ? "border-violet-400/40 bg-violet-500/10 text-violet-100 hover:border-violet-400/70"
-                      : "border-amber-400/50 bg-amber-400 text-slate-950 hover:bg-amber-300"
+                    : "border-amber-400/50 bg-amber-400 text-slate-950 hover:bg-amber-300"
               }`}
             >
               {isProvisioningPasskey ? (
@@ -214,8 +203,6 @@ export function Navbar({
                 <Fingerprint className="h-4 w-4 text-amber-300" />
               ) : activeWalletSummary?.accent === "sky" ? (
                 <Cpu className="h-4 w-4 text-sky-400" />
-              ) : activeWalletSummary?.accent === "violet" ? (
-                <Bot className="h-4 w-4 text-violet-300" />
               ) : (
                 <Wallet className="h-4 w-4" />
               )}
@@ -376,54 +363,6 @@ export function Navbar({
                       ledgerSigner &&
                       ledgerHwStatus === "ready" && <Check className="h-4 w-4 text-sky-400" />}
                   </div>
-
-                  {/* 4. AI Agent Budget Vault */}
-                  <div
-                    className={`flex items-center justify-between rounded-xl px-2.5 py-2 transition ${
-                      activeWalletMode === "agent" && agentSession
-                        ? "bg-violet-500/10 ring-1 ring-violet-400/30"
-                        : agentSession && agentPolicy
-                          ? "hover:bg-slate-800/80"
-                          : "opacity-75 hover:bg-slate-800/50"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectAgent();
-                        onWalletMenuOpenChange(false);
-                      }}
-                      className="flex flex-1 cursor-pointer items-center gap-2.5 text-left"
-                    >
-                      <div
-                        className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                          agentSession && agentPolicy
-                            ? "bg-violet-500/15 text-violet-300"
-                            : "bg-slate-800 text-slate-400"
-                        }`}
-                      >
-                        <Bot className="h-4 w-4" />
-                        <span
-                          className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-slate-900 ${
-                            agentSession && agentPolicy ? "bg-violet-400" : "bg-slate-500"
-                          }`}
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-slate-100">
-                          AI Agent Allowance
-                        </div>
-                        <div className="truncate font-mono text-[10px] text-slate-400">
-                          {agentSession && agentPolicy
-                            ? `$${Number(agentPolicy.remainingUsdc).toFixed(2)} left of $${Number(agentPolicy.totalCapUsdc).toFixed(2)}`
-                            : "Set up spending cap via Ledger"}
-                        </div>
-                      </div>
-                    </button>
-                    {activeWalletMode === "agent" && agentSession && (
-                      <Check className="h-4 w-4 text-violet-300" />
-                    )}
-                  </div>
                 </div>
 
                 <div className="mt-2 space-y-1 border-t border-slate-800 pt-2">
@@ -481,7 +420,7 @@ export function Navbar({
                   >
                     <span className="inline-flex items-center gap-2">
                       <Cpu className="h-3.5 w-3.5 text-sky-400" />
-                      Hardware &amp; Agent Vault
+                      Hardware wallet
                     </span>
                     <span className="text-[10px] text-slate-500">Manage →</span>
                   </button>

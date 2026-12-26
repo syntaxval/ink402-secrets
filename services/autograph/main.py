@@ -21,6 +21,17 @@ app.add_middleware(
 
 engine = DctWatermarkEngine()
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+async def read_image(file: UploadFile) -> bytes:
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty file upload")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image is too large")
+    return raw
+
 
 class EmbedJsonResponse(BaseModel):
     autographId: str
@@ -51,9 +62,7 @@ async def autograph_image(
     autograph_id: str | None = Form(default=None),
     output_format: str = Form(default="PNG"),
 ) -> EmbedJsonResponse:
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Empty file upload")
+    raw = await read_image(file)
 
     aid = (autograph_id or secrets.token_hex(8)).strip().lower()
     try:
@@ -75,9 +84,7 @@ async def autograph_image(
 
 @app.post("/verify/image", response_model=ExtractResponse)
 async def verify_image(file: UploadFile = File(...)) -> ExtractResponse:
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Empty file upload")
+    raw = await read_image(file)
 
     try:
         res = engine.extract(raw)

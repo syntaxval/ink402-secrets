@@ -1,10 +1,9 @@
 import type { WalletMode } from "./format.js";
-import type { ActivatedAgentSession, PasskeyWalletState } from "./x402-client.js";
+import type { PasskeyWalletState } from "./x402-client.js";
 
 export const STORAGE_KEYS = {
   activeWalletMode: "ink402_active_wallet_mode",
   passkeyWallet: "ink402_passkey_wallet",
-  agentSession: "ink402_agent_session",
   ledgerMeta: "ink402_ledger_meta",
   entitlements: "ink402_entitlements",
   activeTab: "ink402_active_tab",
@@ -19,13 +18,12 @@ export interface PersistedLedgerMeta {
 
 export interface HydratedWalletState {
   passkeyWallet: PasskeyWalletState | null;
-  agentSession: ActivatedAgentSession | null;
   ledgerMeta: PersistedLedgerMeta | null;
   activeWalletMode: WalletMode;
   entitlements: Record<string, string>;
 }
 
-const VALID_WALLET_MODES: ReadonlySet<string> = new Set<WalletMode>(["passkey", "ledger", "agent"]);
+const VALID_WALLET_MODES: ReadonlySet<string> = new Set<WalletMode>(["passkey", "ledger"]);
 
 function readJson<T>(key: string, validate: (val: unknown) => val is T): T | null {
   if (typeof window === "undefined") return null;
@@ -50,12 +48,6 @@ function isPasskeyWallet(val: unknown): val is PasskeyWalletState {
   if (!val || typeof val !== "object") return false;
   const candidate = val as Partial<PasskeyWalletState>;
   return typeof candidate.contractId === "string" && typeof candidate.credentialId === "string";
-}
-
-function isAgentSession(val: unknown): val is ActivatedAgentSession {
-  if (!val || typeof val !== "object") return false;
-  const candidate = val as Partial<ActivatedAgentSession>;
-  return typeof candidate.agentAddress === "string" && typeof candidate.agentSecretKey === "string";
 }
 
 function isLedgerMeta(val: unknown): val is PersistedLedgerMeta {
@@ -107,29 +99,14 @@ export function persistLedgerMeta(meta: PersistedLedgerMeta): void {
  */
 export function hydrateWalletState(): HydratedWalletState {
   const passkeyWallet = readJson(STORAGE_KEYS.passkeyWallet, isPasskeyWallet);
-  const agentSession = readJson(STORAGE_KEYS.agentSession, isAgentSession);
   const ledgerMeta = readJson(STORAGE_KEYS.ledgerMeta, isLedgerMeta);
   const entitlements = readJson(STORAGE_KEYS.entitlements, isEntitlementsMap) ?? {};
   const savedMode = readPersistedWalletMode();
 
-  let activeWalletMode: WalletMode;
-  if (savedMode === "passkey" && passkeyWallet) {
-    activeWalletMode = "passkey";
-  } else if (savedMode === "ledger" && ledgerMeta) {
-    activeWalletMode = "ledger";
-  } else if (savedMode === "agent" && agentSession) {
-    activeWalletMode = "agent";
-  } else if (passkeyWallet) {
-    activeWalletMode = "passkey";
-  } else if (agentSession) {
-    activeWalletMode = "agent";
-  } else {
-    activeWalletMode = "passkey";
-  }
+  const activeWalletMode = savedMode === "ledger" && ledgerMeta ? "ledger" : "passkey";
 
   return {
     passkeyWallet,
-    agentSession,
     ledgerMeta,
     activeWalletMode,
     entitlements,

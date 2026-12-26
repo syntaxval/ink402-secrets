@@ -240,7 +240,7 @@ export async function createPasskeyCredential(params: {
         authenticatorSelection: {
           residentKey: "required",
           requireResidentKey: true,
-          userVerification: "preferred",
+          userVerification: "required",
         },
         timeout: 60_000,
         attestation: "none",
@@ -305,7 +305,7 @@ export class PasskeySigner {
           challenge: challengeBytes as BufferSource,
           rpId,
           allowCredentials: [{ type: "public-key", id: credIdBytes as BufferSource }],
-          userVerification: "preferred",
+          userVerification: "required",
           timeout: 60_000,
         },
       });

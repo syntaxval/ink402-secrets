@@ -2,6 +2,7 @@ import { getStellarExplorerTxUrl, STELLAR_NETWORKS } from "@ink402/shared";
 import { verifyEd25519AuthEntrySignature } from "@ink402/signers";
 import { Hono } from "hono";
 import { verifyImageWithSidecar } from "../autograph-client.js";
+import { resolveRequestRpId } from "../lib/rp-id.js";
 import type { Ink402Store } from "../store.js";
 import { createEntitlementToken } from "../x402.js";
 
@@ -24,9 +25,16 @@ export function createForensicsRouter(deps: {
       buyerAddress?: string;
       timestamp?: number;
       signature?: string;
+      site?: string;
     } | null;
 
-    if (!body?.itemSlug || !body.buyerAddress || !body.timestamp || !body.signature) {
+    if (
+      !body?.itemSlug ||
+      !body.buyerAddress ||
+      !body.timestamp ||
+      !body.signature ||
+      typeof body.site !== "string"
+    ) {
       return c.json({ error: "Missing recovery parameters" }, 400);
     }
 
@@ -34,8 +42,14 @@ export function createForensicsRouter(deps: {
       return c.json({ error: "Recovery challenge expired" }, 400);
     }
 
+    // The signature names the server it's for, so another server can't pass it on to this one.
+    const ownSite = resolveRequestRpId(c);
+    if (body.site !== ownSite && !body.site.endsWith(`.${ownSite}`)) {
+      return c.json({ error: "This signature is for another website" }, 400);
+    }
+
     const msg = new TextEncoder().encode(
-      `ink402:recover:${body.itemSlug}:${body.buyerAddress}:${body.timestamp}`,
+      `ink402:recover:${body.site}:${body.itemSlug}:${body.buyerAddress}:${body.timestamp}`,
     );
     const valid = await verifyEd25519AuthEntrySignature(body.buyerAddress, msg, body.signature);
     if (!valid) {
@@ -70,6 +84,10 @@ export function createForensicsRouter(deps: {
     const file = body.file;
     if (!(file instanceof File)) {
       return c.json({ error: "Expected multipart form field 'file' with an image" }, 400);
+    }
+
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+      return c.json({ error: "Upload a PNG, JPEG or WebP image" }, 400);
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());

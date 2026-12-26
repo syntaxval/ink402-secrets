@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { STELLAR_TOKEN_DECIMALS } from "./constants.js";
+import { SECRET_LIMITS, STELLAR_TOKEN_DECIMALS } from "./constants.js";
 
 export const ContentKindSchema = z.literal("secret");
 export type ContentKind = z.infer<typeof ContentKindSchema>;
@@ -9,7 +9,14 @@ export type AccessMode = z.infer<typeof AccessModeSchema>;
 
 export const PricingRuleSchema = z.object({
   type: z.literal("fixed"),
-  priceUsdc: z.string().regex(/^\d+(\.\d{1,7})?$/, "Invalid USDC amount"),
+  priceUsdc: z
+    .string()
+    .regex(/^\d{1,9}(\.\d{1,7})?$/, "Invalid USDC amount")
+    .refine(
+      (price) =>
+        Number(price) >= SECRET_LIMITS.minPriceUsdc && Number(price) <= SECRET_LIMITS.maxPriceUsdc,
+      `The price must be between $${SECRET_LIMITS.minPriceUsdc} and $${SECRET_LIMITS.maxPriceUsdc}`,
+    ),
 });
 export type PricingRule = z.infer<typeof PricingRuleSchema>;
 
@@ -59,8 +66,6 @@ export const PaymentRequirementSchema = z.object({
     authEntryHashHex: z.string().optional(),
     signatureExpirationLedger: z.number().int().positive().optional(),
     rpId: z.string().optional(),
-    budgetVaultContractId: z.string().optional(),
-    escalationReason: z.string().optional(),
   }),
 });
 export type PaymentRequirement = z.infer<typeof PaymentRequirementSchema>;

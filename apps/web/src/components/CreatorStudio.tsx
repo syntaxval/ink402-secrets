@@ -1,3 +1,4 @@
+import { SECRET_LIMITS } from "@ink402/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -10,7 +11,7 @@ import {
   SearchCheck,
   Upload,
 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { formatUsd, type StudioSection } from "../lib/format.js";
 import {
   type AutographVerifyResult,
@@ -43,7 +44,6 @@ export function CreatorStudio({
   signer,
   signedIn,
   verifiedHandle,
-  verifiedDisplayName,
   onPublished,
   onError,
 }: CreatorStudioProps) {
@@ -57,17 +57,6 @@ export function CreatorStudio({
 
   // Publish New form state
   const [title, setTitle] = useState("");
-  const [creatorName, setCreatorName] = useState(
-    verifiedDisplayName ?? (verifiedHandle ? `@${verifiedHandle}` : "Anonymous"),
-  );
-
-  useEffect(() => {
-    if (verifiedDisplayName) {
-      setCreatorName(verifiedDisplayName);
-    } else if (verifiedHandle) {
-      setCreatorName(`@${verifiedHandle}`);
-    }
-  }, [verifiedDisplayName, verifiedHandle]);
   const [summary, setSummary] = useState("");
   const [priceUsdc, setPriceUsdc] = useState("0.25");
   const [contentText, setContentText] = useState("");
@@ -153,7 +142,6 @@ export function CreatorStudio({
     e.preventDefault();
     const form = new FormData();
     form.append("title", title);
-    form.append("creatorName", creatorName);
     form.append("summary", summary);
     form.append("priceUsdc", priceUsdc);
     form.append("contentText", contentText);
@@ -441,6 +429,7 @@ export function CreatorStudio({
                             <input
                               id={`edit-title-${drop.slug}`}
                               required
+                              maxLength={SECRET_LIMITS.titleChars}
                               value={editTitle}
                               onChange={(e) => setEditTitle(e.target.value)}
                               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
@@ -470,6 +459,7 @@ export function CreatorStudio({
                             <input
                               id={`edit-summary-${drop.slug}`}
                               required
+                              maxLength={SECRET_LIMITS.teaserChars}
                               value={editSummary}
                               onChange={(e) => setEditSummary(e.target.value)}
                               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
@@ -525,6 +515,7 @@ export function CreatorStudio({
                 <input
                   id="studio-title"
                   required
+                  maxLength={SECRET_LIMITS.titleChars}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g. Every single morning"
@@ -534,14 +525,14 @@ export function CreatorStudio({
 
               <div className="space-y-1.5">
                 <label htmlFor="studio-creator" className="text-xs font-medium text-slate-300">
-                  Pen Name
+                  Shown As
                 </label>
-                <input
+                <output
                   id="studio-creator"
-                  value={creatorName}
-                  onChange={(e) => setCreatorName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-slate-100"
-                />
+                  className="block w-full rounded-xl border border-slate-800 bg-slate-950/50 px-3.5 py-2.5 text-xs text-slate-300"
+                >
+                  {verifiedHandle ? `@${verifiedHandle}` : "Anonymous"}
+                </output>
               </div>
 
               <div className="space-y-1.5 md:col-span-2">
@@ -551,6 +542,7 @@ export function CreatorStudio({
                 <input
                   id="studio-summary"
                   required
+                  maxLength={SECRET_LIMITS.teaserChars}
                   value={summary}
                   onChange={(e) => setSummary(e.target.value)}
                   placeholder="What everyone sees before paying. Don't give it away."
@@ -580,6 +572,7 @@ export function CreatorStudio({
                   id="studio-content"
                   required
                   rows={4}
+                  maxLength={SECRET_LIMITS.secretChars}
                   value={contentText}
                   onChange={(e) => setContentText(e.target.value)}
                   placeholder="Only people who pay will read this."

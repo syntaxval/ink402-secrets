@@ -1,5 +1,6 @@
-import { calculateCurrentPriceUsdc, type PricingRule } from "@ink402/shared";
+import { calculateCurrentPriceUsdc, type PricingRule, PricingRuleSchema } from "@ink402/shared";
 import { Hono } from "hono";
+import { checkSecretText } from "../lib/secret-text.js";
 import { readSession } from "../lib/session.js";
 import type { Ink402Store } from "../store.js";
 
@@ -93,15 +94,20 @@ export function createStudioRouter(deps: {
     if (typeof body.summary === "string" && body.summary.trim()) {
       patch.summary = body.summary.trim();
     }
+    const problem = checkSecretText(patch);
+    if (problem) return c.json({ error: problem }, 400);
     if (typeof body.archived === "boolean") {
       patch.archived = body.archived;
     }
     if (typeof body.priceUsdc === "string" && body.priceUsdc.trim()) {
-      const nextPrice = body.priceUsdc.trim();
-      if (!/^\d+(\.\d{1,7})?$/.test(nextPrice) || Number(nextPrice) <= 0) {
-        return c.json({ error: "Valid positive USD price is required" }, 400);
+      const pricing = PricingRuleSchema.safeParse({
+        type: "fixed",
+        priceUsdc: body.priceUsdc.trim(),
+      });
+      if (!pricing.success) {
+        return c.json({ error: `Invalid price: ${pricing.error.issues[0]?.message}` }, 400);
       }
-      patch.pricing = { type: "fixed", priceUsdc: nextPrice };
+      patch.pricing = pricing.data;
     }
 
     const updated = await store.updateItem(slug, patch);

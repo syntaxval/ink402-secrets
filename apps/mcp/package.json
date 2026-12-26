@@ -18,5 +18,8 @@
     "@ink402/signers": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.25.0",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@stellar/stellar-sdk": "^17.5.0"
   }
 }

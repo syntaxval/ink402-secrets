@@ -1,40 +1,37 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
+  atomicUnitsToUsdc,
   type CatalogItemPreview,
   type PaymentReceipt,
   type PaymentRequiredChallenge,
+  usdcToAtomicUnits,
   X402_HEADERS,
 } from "@ink402/shared";
-import { SessionKeySigner } from "@ink402/signers";
+import { maxSpendOfPayment, SessionKeySigner } from "@ink402/signers";
 
 export interface AgentClientConfig {
   apiUrl: string;
   agentSecretKey?: string;
-  signerMode?: "agent-vault" | "demo";
+  /** The most one purchase may cost, tip included. */
+  maxPriceUsdc?: string;
+  /** The most this program may spend before it's restarted. */
+  maxTotalUsdc?: string;
+  /** Purchases are only ever saved in this folder. */
+  downloadDir?: string;
   fetchImpl?: typeof fetch;
 }
 
-export interface AgentBudgetResponse {
-  active: boolean;
-  mode: "agent-vault" | "demo";
+export interface AgentWalletResponse {
   address: string;
-  policy?: {
-    vaultContractId: string;
-    vaultExplorerUrl: string;
-    owner: string;
-    agent: string;
-    totalCapUsdc: string;
-    perTxCapUsdc: string;
-    spentUsdc: string;
-    remainingUsdc: string;
-    expiresAtLedger: number;
-    currentLedger: number;
-    active: boolean;
-    isExpired: boolean;
-  };
-  balanceUsdc?: string;
+  balanceUsdc: string | null;
+  maxPriceUsdc: string;
+  leftToSpendUsdc: string;
 }
+
+/** Letters, digits, spaces, dots, dashes and underscores. No folders, no hidden files. */
+const SAFE_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$/;
 
 export type BuyItemOutcome =
   | {
@@ -44,6 +41,7 @@ export type BuyItemOutcome =
       mimeType: string;
       content: string;
       savedPath?: string;
+      saveError?: string;
       receipt?: PaymentReceipt;
       autograph?: {
         autographId: string;
@@ -54,7 +52,6 @@ export type BuyItemOutcome =
     }
   | {
       ok: false;
-      requiresLedgerEscalation: boolean;
       error: string;
       priceUsdc?: string;
     };
@@ -62,14 +59,18 @@ export type BuyItemOutcome =
 export class Ink402AgentClient {
   private readonly apiUrl: string;
   private readonly signer: SessionKeySigner | null;
-  private readonly signerMode: "agent-vault" | "demo";
+  private readonly maxPriceUsdc: string;
+  private readonly downloadDir: string;
+  private leftToSpend: bigint;
   private readonly fetchImpl: typeof fetch;
   private readonly entitlements = new Map<string, string>();
 
   constructor(config: AgentClientConfig) {
     this.apiUrl = config.apiUrl.replace(/\/+$/, "");
     this.signer = config.agentSecretKey ? new SessionKeySigner(config.agentSecretKey) : null;
-    this.signerMode = config.signerMode ?? "agent-vault";
+    this.maxPriceUsdc = config.maxPriceUsdc ?? "1.00";
+    this.leftToSpend = BigInt(usdcToAtomicUnits(config.maxTotalUsdc ?? "5.00"));
+    this.downloadDir = config.downloadDir ?? join(homedir(), "ink402-downloads");
     this.fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
   }
 
@@ -100,55 +101,43 @@ export class Ink402AgentClient {
     return (await res.json()) as CatalogItemPreview;
   }
 
-  async checkBudget(): Promise<AgentBudgetResponse> {
+  async checkWallet(): Promise<AgentWalletResponse> {
     if (!this.signer) {
-      throw new Error(
-        "INK402_AGENT_SECRET is not configured. Approve a Ledger BudgetVault in the web UI first.",
-      );
+      throw new Error("INK402_AGENT_SECRET is not set, so this agent has no wallet.");
     }
     const address = await this.signer.getAddress();
-    if (this.signerMode === "agent-vault") {
-      const res = await this.fetchImpl(`${this.apiUrl}/api/budget/${encodeURIComponent(address)}`);
-      if (!res.ok) {
-        return { active: false, mode: "agent-vault", address };
-      }
-      const json = (await res.json()) as {
-        active: boolean;
-        policy?: AgentBudgetResponse["policy"];
-      };
-      return { active: json.active, mode: "agent-vault", address, policy: json.policy };
-    }
-
     const res = await this.fetchImpl(
       `${this.apiUrl}/api/demo/account/${encodeURIComponent(address)}`,
     );
-    if (!res.ok) {
-      return { active: false, mode: "demo", address };
-    }
-    const json = (await res.json()) as { balanceUsdc: string };
-    return { active: true, mode: "demo", address, balanceUsdc: json.balanceUsdc };
+    const balanceUsdc = res.ok ? ((await res.json()) as { balanceUsdc: string }).balanceUsdc : null;
+    return {
+      address,
+      balanceUsdc,
+      maxPriceUsdc: this.maxPriceUsdc,
+      leftToSpendUsdc: atomicUnitsToUsdc(this.leftToSpend),
+    };
   }
 
   async buyAndDownload(params: {
     slug: string;
     tipUsdc?: string;
-    outputPath?: string;
+    saveAs?: string;
   }): Promise<BuyItemOutcome> {
     if (!this.signer) {
       return {
         ok: false,
-        requiresLedgerEscalation: true,
-        error: "INK402_AGENT_SECRET is not configured. Approve an Agent Budget on Ledger first.",
+        error: "INK402_AGENT_SECRET is not set, so this agent has no wallet.",
       };
+    }
+
+    if (params.saveAs && !SAFE_FILE_NAME.test(params.saveAs)) {
+      return { ok: false, error: "saveAs must be a plain file name, without folders" };
     }
 
     const payer = await this.signer.getAddress();
     const headers: Record<string, string> = {
       [X402_HEADERS.payerAddress]: payer,
     };
-    if (this.signerMode === "agent-vault") {
-      headers[X402_HEADERS.signerKind] = "agent-vault";
-    }
     if (params.tipUsdc && Number(params.tipUsdc) > 0) {
       headers[X402_HEADERS.tipUsdc] = params.tipUsdc;
     }
@@ -162,7 +151,7 @@ export class Ink402AgentClient {
     const firstRes = await this.fetchImpl(itemUrl, { headers });
 
     if (firstRes.status === 200) {
-      return this.formatUnlocked(firstRes, params.outputPath);
+      return this.formatUnlocked(firstRes, params.saveAs);
     }
 
     if (firstRes.status !== 402) {
@@ -171,7 +160,6 @@ export class Ink402AgentClient {
       };
       return {
         ok: false,
-        requiresLedgerEscalation: false,
         error: err.error ?? `Unexpected status ${firstRes.status}`,
       };
     }
@@ -180,7 +168,6 @@ export class Ink402AgentClient {
     if (!rawChallenge) {
       return {
         ok: false,
-        requiresLedgerEscalation: false,
         error: "Server returned 402 without PAYMENT-REQUIRED header",
       };
     }
@@ -192,31 +179,38 @@ export class Ink402AgentClient {
     if (!req) {
       return {
         ok: false,
-        requiresLedgerEscalation: false,
         error: "Empty accepts array in 402 challenge",
-      };
-    }
-
-    if (req.extra.escalationReason) {
-      return {
-        ok: false,
-        requiresLedgerEscalation: true,
-        error: req.extra.escalationReason,
-        priceUsdc: req.amountUsdc,
       };
     }
 
     if (!req.extra.unsignedTransactionXdr || !req.extra.networkPassphrase) {
       return {
         ok: false,
-        requiresLedgerEscalation: false,
         error: "Missing unsignedTransactionXdr from live Testnet 402 challenge",
       };
     }
 
+    // Read the amount from the transaction itself, because the quoted price could be false.
+    const { unsignedTransactionXdr, networkPassphrase } = req.extra;
+    const cost = maxSpendOfPayment(unsignedTransactionXdr, networkPassphrase, payer);
+    const limit = BigInt(usdcToAtomicUnits(this.maxPriceUsdc));
+    if (cost > limit || cost > this.leftToSpend) {
+      const reason =
+        cost > limit
+          ? `the limit per purchase is $${this.maxPriceUsdc}`
+          : `$${atomicUnitsToUsdc(this.leftToSpend)} is left of the total limit`;
+      return {
+        ok: false,
+        error: `This costs $${atomicUnitsToUsdc(cost)}, but ${reason}. Ask the person you work for.`,
+        priceUsdc: req.amountUsdc,
+      };
+    }
+    // Counted before paying, because a payment can go through even if the answer gets lost.
+    this.leftToSpend -= cost;
+
     const signedTransactionXdr = await this.signer.signTransactionXdr(
-      req.extra.unsignedTransactionXdr,
-      req.extra.networkPassphrase,
+      unsignedTransactionXdr,
+      networkPassphrase,
     );
 
     const paymentHeader = Buffer.from(
@@ -244,20 +238,21 @@ export class Ink402AgentClient {
       };
       return {
         ok: false,
-        requiresLedgerEscalation: false,
         error: err.error ?? `Settlement failed (${paidRes.status})`,
       };
     }
 
-    return this.formatUnlocked(paidRes, params.outputPath);
+    return this.formatUnlocked(paidRes, params.saveAs);
   }
 
   /** Tokens are lost on restart, so prove past purchases again by signing. Never pay twice. */
   private async recoverPurchase(slug: string, buyerAddress: string): Promise<string | undefined> {
     if (!this.signer) return undefined;
     const timestamp = Date.now();
+    const { hostname } = new URL(this.apiUrl);
+    const site = hostname === "127.0.0.1" ? "localhost" : hostname;
     const signed = await this.signer.signAuthEntryPayload(
-      new TextEncoder().encode(`ink402:recover:${slug}:${buyerAddress}:${timestamp}`),
+      new TextEncoder().encode(`ink402:recover:${site}:${slug}:${buyerAddress}:${timestamp}`),
     );
     const res = await this.fetchImpl(`${this.apiUrl}/api/entitlements/recover`, {
       method: "POST",
@@ -266,6 +261,7 @@ export class Ink402AgentClient {
         itemSlug: slug,
         buyerAddress,
         timestamp,
+        site,
         signature: signed.signatureBase64,
       }),
     });
@@ -274,7 +270,7 @@ export class Ink402AgentClient {
     return entitlementToken;
   }
 
-  private async formatUnlocked(res: Response, outputPath?: string): Promise<BuyItemOutcome> {
+  private async formatUnlocked(res: Response, saveAs?: string): Promise<BuyItemOutcome> {
     const data = (await res.json()) as {
       item: { slug: string; title: string; mimeType: string };
       content: string;
@@ -293,16 +289,17 @@ export class Ink402AgentClient {
     }
 
     let savedPath: string | undefined;
-    if (outputPath) {
-      mkdirSync(dirname(outputPath), { recursive: true });
-      if (data.content.startsWith("data:")) {
-        const comma = data.content.indexOf(",");
-        const base64 = comma >= 0 ? data.content.slice(comma + 1) : data.content;
-        writeFileSync(outputPath, Buffer.from(base64, "base64"));
-      } else {
-        writeFileSync(outputPath, data.content, "utf8");
+    let saveError: string | undefined;
+    if (saveAs) {
+      const path = join(this.downloadDir, saveAs);
+      try {
+        mkdirSync(this.downloadDir, { recursive: true });
+        // "wx" fails if the file exists, so a purchase can never replace one of your files.
+        writeFileSync(path, data.content, { encoding: "utf8", flag: "wx" });
+        savedPath = path;
+      } catch (err) {
+        saveError = err instanceof Error ? err.message : "Could not save the file";
       }
-      savedPath = outputPath;
     }
 
     return {
@@ -310,10 +307,9 @@ export class Ink402AgentClient {
       slug: data.item.slug,
       title: data.item.title,
       mimeType: data.item.mimeType,
-      content: data.content.startsWith("data:")
-        ? `[binary ${data.item.mimeType} data URI, ${data.content.length} chars]`
-        : data.content,
+      content: data.content,
       savedPath,
+      saveError,
       receipt: data.receipt,
       autograph: data.autograph,
     };

@@ -1,7 +1,7 @@
 import type { CatalogItemPreview } from "@ink402/shared";
 import type { UnlockResult } from "./x402-client.js";
 
-export type WalletMode = "passkey" | "ledger" | "agent";
+export type WalletMode = "passkey" | "ledger";
 
 export type CategoryFilter = "all" | "owned";
 
@@ -12,7 +12,7 @@ export interface ActiveWalletSummary {
   shortAddress: string;
   /** `null` while the live balance for the active wallet is still loading. */
   balance: string | null;
-  accent: "amber" | "sky" | "violet";
+  accent: "amber" | "sky";
 }
 
 export function formatUsd(raw: string | number): string {

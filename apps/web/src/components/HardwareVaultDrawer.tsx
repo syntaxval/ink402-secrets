@@ -3,14 +3,10 @@ import {
   type LedgerHardwareStatus,
   type LedgerWebHidSigner,
 } from "@ink402/signers";
-import { Bot, ChevronDown, Cpu, ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
+import { ChevronDown, Cpu, Loader2, RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { WalletMode } from "../lib/format.js";
-import type {
-  ActivatedAgentSession,
-  AgentBudgetPolicy,
-  LedgerAccountStatus,
-} from "../lib/x402-client.js";
+import type { LedgerAccountStatus } from "../lib/x402-client.js";
 
 export interface HardwareVaultDrawerProps {
   open: boolean;
@@ -24,19 +20,10 @@ export interface HardwareVaultDrawerProps {
   isProbingLedger: boolean;
   isConnectingLedger: boolean;
   isActivatingUsdc: boolean;
-  isApprovingBudget: boolean;
-  agentSession: ActivatedAgentSession | null;
-  agentPolicy: AgentBudgetPolicy | null;
-  budgetTotalCap: string;
-  budgetPerTxCap: string;
-  onBudgetTotalCapChange: (val: string) => void;
-  onBudgetPerTxCapChange: (val: string) => void;
   onProbeLedger: () => void;
   onConnectLedger: () => void;
   onUseLedger: () => void;
   onActivateLedgerUsdc: () => void;
-  onUseAgent: () => void;
-  onApproveBudget: () => void;
 }
 
 export function HardwareVaultDrawer({
@@ -51,19 +38,10 @@ export function HardwareVaultDrawer({
   isProbingLedger,
   isConnectingLedger,
   isActivatingUsdc,
-  isApprovingBudget,
-  agentSession,
-  agentPolicy,
-  budgetTotalCap,
-  budgetPerTxCap,
-  onBudgetTotalCapChange,
-  onBudgetPerTxCapChange,
   onProbeLedger,
   onConnectLedger,
   onUseLedger,
   onActivateLedgerUsdc,
-  onUseAgent,
-  onApproveBudget,
 }: HardwareVaultDrawerProps) {
   const [showLedgerTechDetails, setShowLedgerTechDetails] = useState(false);
 
@@ -84,7 +62,7 @@ export function HardwareVaultDrawer({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Hardware and agent vault"
+      aria-label="Hardware wallet"
       className="fixed inset-0 z-50 flex justify-end"
     >
       {/* Backdrop */}
@@ -103,10 +81,8 @@ export function HardwareVaultDrawer({
               <Cpu className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-slate-100">Hardware &amp; agent vault</h2>
-              <p className="text-[11px] text-slate-400">
-                Sign directly on Ledger or set an AI spending cap
-              </p>
+              <h2 className="text-sm font-semibold text-slate-100">Hardware wallet</h2>
+              <p className="text-[11px] text-slate-400">Sign directly on your Ledger</p>
             </div>
           </div>
           <button
@@ -290,131 +266,6 @@ export function HardwareVaultDrawer({
                 </button>
               </div>
             )}
-          </div>
-
-          {/* Card 2: AI Agent Allowance */}
-          <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Bot className="h-4 w-4 text-violet-300" />
-                <h3 className="text-xs font-semibold text-slate-100">AI agent allowance</h3>
-              </div>
-              {agentPolicy && (
-                <a
-                  href={agentPolicy.vaultExplorerUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-violet-300 hover:underline"
-                >
-                  On-chain proof
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-            </div>
-
-            <p className="text-xs leading-relaxed text-slate-400">
-              Give an AI assistant a capped spending allowance. The contract enforces the cap
-              on-chain so it cannot overspend.
-            </p>
-
-            {agentSession && agentPolicy && (
-              <div className="space-y-2.5 rounded-xl bg-slate-950/80 p-3.5">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-xs text-slate-400">Remaining allowance</span>
-                  <span className="font-mono text-sm font-semibold tabular-nums text-violet-200">
-                    ${Number(agentPolicy.remainingUsdc).toFixed(2)}{" "}
-                    <span className="text-xs font-normal text-slate-400">
-                      / ${Number(agentPolicy.totalCapUsdc).toFixed(2)}
-                    </span>
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                  <div
-                    className="h-full rounded-full bg-violet-400 transition-all"
-                    style={{
-                      width: `${Math.min(
-                        100,
-                        Math.max(
-                          0,
-                          Number(agentPolicy.totalCapUsdc) > 0
-                            ? (Number(agentPolicy.remainingUsdc) /
-                                Number(agentPolicy.totalCapUsdc)) *
-                                100
-                            : 0,
-                        ),
-                      )}%`,
-                    }}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Max per unlock: ${Number(agentPolicy.perTxCapUsdc).toFixed(2)}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUseAgent();
-                      onClose();
-                    }}
-                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                      activeWalletMode === "agent"
-                        ? "bg-violet-500/20 text-violet-200 ring-1 ring-violet-400/40"
-                        : "bg-violet-400 text-slate-950 hover:bg-violet-300"
-                    }`}
-                  >
-                    {activeWalletMode === "agent" ? "Active wallet" : "Use agent wallet"}
-                  </button>
-                </div>
-                {(showLedgerTechDetails || devMode) && (
-                  <div className="truncate border-t border-slate-800/80 pt-2 font-mono text-[10px] text-slate-500">
-                    Agent key: {agentPolicy.agent}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <label htmlFor="budget-total" className="text-[11px] text-slate-400">
-                  Total allowance ($)
-                </label>
-                <input
-                  id="budget-total"
-                  value={budgetTotalCap}
-                  onChange={(e) => onBudgetTotalCapChange(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="budget-pertx" className="text-[11px] text-slate-400">
-                  Max per unlock ($)
-                </label>
-                <input
-                  id="budget-pertx"
-                  value={budgetPerTxCap}
-                  onChange={(e) => onBudgetPerTxCapChange(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
-                />
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={onApproveBudget}
-              disabled={
-                isApprovingBudget || ledgerHwStatus !== "ready" || !ledgerStatus?.hasUsdcTrustline
-              }
-              className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-violet-400 px-3 py-2.5 text-xs font-semibold text-slate-950 transition hover:bg-violet-300 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {isApprovingBudget ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Confirm on your Ledger…
-                </>
-              ) : ledgerHwStatus !== "ready" ? (
-                "Connect Ledger to approve allowance"
-              ) : (
-                `Approve $${budgetTotalCap} allowance on Ledger`
-              )}
-            </button>
           </div>
         </div>
       </aside>

@@ -54,23 +54,6 @@ describe("wallet-storage", () => {
     }
   });
 
-  it("preserves persisted agent mode even when a passkey wallet also exists", () => {
-    window.localStorage.setItem(
-      STORAGE_KEYS.passkeyWallet,
-      JSON.stringify({ contractId: "C_PASSKEY", credentialId: "cred-1", balanceUsdc: "500.00" }),
-    );
-    window.localStorage.setItem(
-      STORAGE_KEYS.agentSession,
-      JSON.stringify({ agentAddress: "G_AGENT", agentSecretKey: "S_AGENT" }),
-    );
-    persistWalletMode("agent");
-
-    const state = hydrateWalletState();
-    expect(state.activeWalletMode).toBe("agent");
-    expect(state.passkeyWallet?.contractId).toBe("C_PASSKEY");
-    expect(state.agentSession?.agentAddress).toBe("G_AGENT");
-  });
-
   it("preserves persisted ledger mode with cached ledger metadata", () => {
     window.localStorage.setItem(
       STORAGE_KEYS.passkeyWallet,
@@ -89,7 +72,7 @@ describe("wallet-storage", () => {
       STORAGE_KEYS.passkeyWallet,
       JSON.stringify({ contractId: "C_PASSKEY", credentialId: "cred-1", balanceUsdc: "500.00" }),
     );
-    persistWalletMode("agent");
+    persistWalletMode("ledger");
 
     const state = hydrateWalletState();
     expect(state.activeWalletMode).toBe("passkey");

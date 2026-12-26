@@ -1,11 +1,12 @@
 import type { AccessMode, ContentKind, PricingRule } from "@ink402/shared";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, lt, ne, sql } from "drizzle-orm";
 import { DEMO_CATALOG, type SeededCatalogItem } from "./catalog.js";
 import { createDbClient, type Ink402Db } from "./db/client.js";
 import {
   autographs,
   entitlements,
   items,
+  settlements,
   systemAccounts,
   userProfiles,
   userSessions,
@@ -40,7 +41,6 @@ export interface UserProfileRecord {
   walletAddress: string;
   handle: string | null;
   displayName: string | null;
-  email: string | null;
   bio: string | null;
   credentialId: string | null;
   publicKeyHex: string | null;
@@ -56,7 +56,6 @@ export interface UpsertUserProfileInput {
   walletAddress: string;
   handle?: string | null;
   displayName?: string | null;
-  email?: string | null;
   bio?: string | null;
   credentialId?: string | null;
   publicKeyHex?: string | null;
@@ -73,6 +72,23 @@ export interface UserSessionRecord {
   expiresAtIso: string;
 }
 
+export interface SettlementRecord {
+  id: string;
+  txHash: string;
+  itemSlug: string;
+  buyerAddress: string;
+  payTo: string;
+  amountUsdc: string;
+  expiresAtIso: string;
+}
+
+/**
+ * - `used`: this exact signed payment was sent before.
+ * - `pending`: another payment by this buyer for this secret is still being confirmed.
+ * - `bought`: this buyer already paid for this secret.
+ */
+export type ClaimResult = "claimed" | "used" | "pending" | "bought";
+
 export interface Ink402Store {
   seedDefaultsIfEmpty(): Promise<void>;
   getSystemAccount(role: string): Promise<SystemAccountRecord | null>;
@@ -82,7 +98,16 @@ export interface Ink402Store {
   createItem(item: SeededCatalogItem): Promise<SeededCatalogItem>;
   updateItem(slug: string, patch: ItemUpdatePatch): Promise<SeededCatalogItem | null>;
   getItemSalesStats(): Promise<Record<string, ItemSalesStats>>;
-  hasNonce(nonce: string): Promise<boolean>;
+  /** Reserve a payment before sending it to Stellar. Only send it if this returns `claimed`. */
+  claimSettlement(record: SettlementRecord): Promise<ClaimResult>;
+  failSettlement(id: string): Promise<void>;
+  /** Save the purchase and close the payment in one step. False if it was already closed. */
+  completeSettlement(
+    id: string,
+    autograph: AutographRecord,
+    entitlement: EntitlementRecord,
+  ): Promise<boolean>;
+  listPendingSettlements(createdBefore: Date): Promise<SettlementRecord[]>;
   getEntitlement(itemSlug: string, buyerAddress: string): Promise<EntitlementRecord | null>;
   listUnlockedSlugs(buyerAddress: string): Promise<string[]>;
   saveEntitlement(record: EntitlementRecord): Promise<void>;
@@ -106,7 +131,10 @@ export class MemoryStore implements Ink402Store {
   private readonly autographMap = new Map<string, AutographRecord>();
   private readonly profileMap = new Map<string, UserProfileRecord>();
   private readonly sessionMap = new Map<string, UserSessionRecord>();
-  private readonly nonces = new Set<string>();
+  private readonly settlementMap = new Map<
+    string,
+    { record: SettlementRecord; status: "pending" | "settled" | "failed"; createdAt: Date }
+  >();
 
   constructor() {
     for (const item of DEMO_CATALOG) {
@@ -175,8 +203,35 @@ export class MemoryStore implements Ink402Store {
     return out;
   }
 
-  async hasNonce(nonce: string) {
-    return this.nonces.has(nonce);
+  async claimSettlement(record: SettlementRecord): Promise<ClaimResult> {
+    if (this.settlementMap.has(record.id)) return "used";
+    for (const { record: other, status } of this.settlementMap.values()) {
+      const samePurchase =
+        other.itemSlug === record.itemSlug && other.buyerAddress === record.buyerAddress;
+      if (samePurchase && status !== "failed") return status === "settled" ? "bought" : "pending";
+    }
+    this.settlementMap.set(record.id, { record, status: "pending", createdAt: new Date() });
+    return "claimed";
+  }
+
+  async failSettlement(id: string) {
+    const found = this.settlementMap.get(id);
+    if (found?.status === "pending") found.status = "failed";
+  }
+
+  async completeSettlement(id: string, autograph: AutographRecord, entitlement: EntitlementRecord) {
+    const found = this.settlementMap.get(id);
+    if (found?.status !== "pending") return false;
+    found.status = "settled";
+    await this.saveAutograph(autograph);
+    await this.saveEntitlement(entitlement);
+    return true;
+  }
+
+  async listPendingSettlements(createdBefore: Date) {
+    return Array.from(this.settlementMap.values())
+      .filter((s) => s.status === "pending" && s.createdAt < createdBefore)
+      .map((s) => s.record);
   }
 
   async getEntitlement(itemSlug: string, buyerAddress: string) {
@@ -190,7 +245,6 @@ export class MemoryStore implements Ink402Store {
   }
 
   async saveEntitlement(record: EntitlementRecord) {
-    this.nonces.add(record.nonce);
     this.entitlementMap.set(`${record.itemSlug}:${record.buyerAddress}`, record);
   }
 
@@ -232,7 +286,6 @@ export class MemoryStore implements Ink402Store {
       handle: input.handle !== undefined ? input.handle : (existing?.handle ?? null),
       displayName:
         input.displayName !== undefined ? input.displayName : (existing?.displayName ?? null),
-      email: input.email !== undefined ? input.email : (existing?.email ?? null),
       bio: input.bio !== undefined ? input.bio : (existing?.bio ?? null),
       credentialId:
         input.credentialId !== undefined ? input.credentialId : (existing?.credentialId ?? null),
@@ -498,13 +551,103 @@ export class PostgresStore implements Ink402Store {
     return item;
   }
 
-  async hasNonce(nonce: string) {
-    const rows = await this.db
-      .select({ id: entitlements.id })
-      .from(entitlements)
-      .where(eq(entitlements.nonce, nonce))
+  async claimSettlement(record: SettlementRecord): Promise<ClaimResult> {
+    const claimed = await this.db
+      .insert(settlements)
+      .values({
+        id: record.id,
+        txHash: record.txHash,
+        itemSlug: record.itemSlug,
+        buyerAddress: record.buyerAddress,
+        payTo: record.payTo,
+        amountUsdc: record.amountUsdc,
+        status: "pending",
+        expiresAt: new Date(record.expiresAtIso),
+      })
+      .onConflictDoNothing()
+      .returning({ id: settlements.id });
+    if (claimed.length > 0) return "claimed";
+
+    const sameId = await this.db
+      .select({ id: settlements.id })
+      .from(settlements)
+      .where(eq(settlements.id, record.id))
       .limit(1);
-    return rows.length > 0;
+    if (sameId.length > 0) return "used";
+    const [other] = await this.db
+      .select({ status: settlements.status })
+      .from(settlements)
+      .where(
+        and(
+          eq(settlements.itemSlug, record.itemSlug),
+          eq(settlements.buyerAddress, record.buyerAddress),
+          ne(settlements.status, "failed"),
+        ),
+      )
+      .limit(1);
+    return other?.status === "settled" ? "bought" : "pending";
+  }
+
+  async failSettlement(id: string) {
+    await this.db
+      .update(settlements)
+      .set({ status: "failed" })
+      .where(and(eq(settlements.id, id), eq(settlements.status, "pending")));
+  }
+
+  async completeSettlement(id: string, autograph: AutographRecord, entitlement: EntitlementRecord) {
+    return this.db.transaction(async (tx) => {
+      const closed = await tx
+        .update(settlements)
+        .set({ status: "settled" })
+        .where(and(eq(settlements.id, id), eq(settlements.status, "pending")))
+        .returning({ id: settlements.id });
+      if (closed.length === 0) return false;
+      await tx.insert(autographs).values(this.autographRow(autograph));
+      await tx.insert(entitlements).values(this.entitlementRow(entitlement));
+      return true;
+    });
+  }
+
+  async listPendingSettlements(createdBefore: Date) {
+    const rows = await this.db
+      .select()
+      .from(settlements)
+      .where(and(eq(settlements.status, "pending"), lt(settlements.createdAt, createdBefore)))
+      .limit(100);
+    return rows.map((row) => ({
+      id: row.id,
+      txHash: row.txHash,
+      itemSlug: row.itemSlug,
+      buyerAddress: row.buyerAddress,
+      payTo: row.payTo,
+      amountUsdc: row.amountUsdc,
+      expiresAtIso: row.expiresAt.toISOString(),
+    }));
+  }
+
+  private autographRow(record: AutographRecord): typeof autographs.$inferInsert {
+    return {
+      autographId: record.autographId,
+      itemSlug: record.itemSlug,
+      creatorAddress: record.creatorAddress,
+      buyerAddress: record.buyerAddress,
+      txHash: record.txHash,
+      originalSha256: record.originalSha256,
+      autographedSha256: record.autographedSha256,
+      tier: record.tier,
+    };
+  }
+
+  private entitlementRow(record: EntitlementRecord): typeof entitlements.$inferInsert {
+    return {
+      itemSlug: record.itemSlug,
+      buyerAddress: record.buyerAddress,
+      txHash: record.txHash,
+      nonce: record.nonce,
+      amountUsdc: record.amountUsdc,
+      autographId: record.autographId,
+    };
   }
 
   async getEntitlement(itemSlug: string, buyerAddress: string) {
@@ -536,30 +679,11 @@ export class PostgresStore implements Ink402Store {
   }
 
   async saveEntitlement(record: EntitlementRecord) {
-    await this.db.insert(entitlements).values({
-      itemSlug: record.itemSlug,
-      buyerAddress: record.buyerAddress,
-      txHash: record.txHash,
-      nonce: record.nonce,
-      amountUsdc: record.amountUsdc,
-      autographId: record.autographId,
-    });
+    await this.db.insert(entitlements).values(this.entitlementRow(record));
   }
 
   async saveAutograph(record: AutographRecord) {
-    await this.db
-      .insert(autographs)
-      .values({
-        autographId: record.autographId,
-        itemSlug: record.itemSlug,
-        creatorAddress: record.creatorAddress,
-        buyerAddress: record.buyerAddress,
-        txHash: record.txHash,
-        originalSha256: record.originalSha256,
-        autographedSha256: record.autographedSha256,
-        tier: record.tier,
-      })
-      .onConflictDoNothing();
+    await this.db.insert(autographs).values(this.autographRow(record)).onConflictDoNothing();
   }
 
   async getAutograph(autographId: string) {
@@ -588,7 +712,6 @@ export class PostgresStore implements Ink402Store {
       walletAddress: row.walletAddress,
       handle: row.handle,
       displayName: row.displayName,
-      email: row.email,
       bio: row.bio,
       credentialId: row.credentialId,
       publicKeyHex: row.publicKeyHex,
@@ -638,7 +761,6 @@ export class PostgresStore implements Ink402Store {
       handle: input.handle !== undefined ? input.handle : (existing?.handle ?? null),
       displayName:
         input.displayName !== undefined ? input.displayName : (existing?.displayName ?? null),
-      email: input.email !== undefined ? input.email : (existing?.email ?? null),
       bio: input.bio !== undefined ? input.bio : (existing?.bio ?? null),
       credentialId:
         input.credentialId !== undefined ? input.credentialId : (existing?.credentialId ?? null),
@@ -666,7 +788,6 @@ export class PostgresStore implements Ink402Store {
         set: {
           handle: nextValues.handle,
           displayName: nextValues.displayName,
-          email: nextValues.email,
           bio: nextValues.bio,
           credentialId: nextValues.credentialId,
           publicKeyHex: nextValues.publicKeyHex,

@@ -1,3 +1,6 @@
+//! Not used. The server no longer calls this contract, because it has known problems: a junk token
+//! can freeze it, budgets can be drawn from other people's deposits, and an owner can't cancel.
+//! Don't deploy it.
 #![no_std]
 
 use soroban_sdk::{

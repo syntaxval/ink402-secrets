@@ -199,7 +199,6 @@ export function DevicesModal({
       await completePairingTicket({
         code: pairingState.code,
         txHash: res.txHash,
-        explorerUrl: res.explorerUrl,
       });
       return {
         res,

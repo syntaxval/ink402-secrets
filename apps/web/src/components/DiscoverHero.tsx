@@ -82,9 +82,7 @@ export function DiscoverHero({
                 Sell a secret
               </button>
             )}
-            <span className="text-[11px] text-slate-500">
-              Touch ID, Ledger, and AI Agent accounts
-            </span>
+            <span className="text-[11px] text-slate-500">Touch ID and Ledger accounts</span>
           </div>
         </div>
       </section>

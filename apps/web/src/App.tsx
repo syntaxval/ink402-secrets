@@ -5,7 +5,6 @@ import {
   type LedgerHardwareStatus,
   LedgerWebHidSigner,
   PasskeySigner,
-  SessionKeySigner,
   subscribeLedgerHidEvents,
 } from "@ink402/signers";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -41,18 +40,15 @@ import {
   STORAGE_KEYS,
 } from "./lib/wallet-storage.js";
 import {
-  type ActivatedAgentSession,
-  type AgentBudgetPolicy,
   activateLedgerTestnetUsdc,
-  approveAgentBudgetWithLedger,
   ensureSignedIn,
-  fetchAgentBudget,
   fetchCatalog,
   fetchDemoBalance,
   fetchLedgerStatus,
   fetchMyProfile,
   fetchSplitterStatus,
   type HttpTraceEntry,
+  isTokenFor,
   type LedgerAccountStatus,
   type PasskeyWalletState,
   provisionPasskeyWallet,
@@ -109,28 +105,14 @@ export function App() {
   );
   const [isProbingLedger, setIsProbingLedger] = useState(false);
   const ledgerProbeInFlight = useRef(false);
-  const [agentSession, setAgentSession] = useState<ActivatedAgentSession | null>(
-    initialWalletState.agentSession,
-  );
-  const [agentPolicy, setAgentPolicy] = useState<AgentBudgetPolicy | null>(
-    initialWalletState.agentSession?.policy ?? null,
-  );
   const [activeWalletMode, setActiveWalletMode] = useState<WalletMode>(
     initialWalletState.activeWalletMode,
   );
-  const [budgetTotalCap, setBudgetTotalCap] = useState("5.00");
-  const [budgetPerTxCap, setBudgetPerTxCap] = useState("0.60");
 
   const selectWalletMode = useCallback((mode: WalletMode) => {
     setActiveWalletMode(mode);
     persistWalletMode(mode);
   }, []);
-
-  // Refs to read latest accounts inside stable callbacks without re-triggering hardware probes
-  const passkeyWalletRef = useRef(passkeyWallet);
-  passkeyWalletRef.current = passkeyWallet;
-  const agentSessionRef = useRef(agentSession);
-  agentSessionRef.current = agentSession;
 
   // Navigation, drawers & discovery state (persisted synchronously across reloads)
   const [activeTab, setActiveTab] = usePersistedState<"discover" | "studio">(
@@ -230,12 +212,7 @@ export function App() {
         );
       } else {
         setLedgerSigner(null);
-        setActiveWalletMode((mode) => {
-          if (mode !== "ledger") return mode;
-          if (passkeyWalletRef.current) return "passkey";
-          if (agentSessionRef.current) return "agent";
-          return "passkey";
-        });
+        setActiveWalletMode("passkey");
       }
     } finally {
       ledgerProbeInFlight.current = false;
@@ -256,44 +233,31 @@ export function App() {
     }
   }, [walletMenuOpen, showLedgerConsole, probeLedgerHardware]);
 
+  const ledgerAddress = ledgerSigner?.address ?? ledgerMeta?.address;
   const activeAddress =
-    activeWalletMode === "ledger" && (ledgerSigner?.address ?? ledgerMeta?.address)
-      ? (ledgerSigner?.address ?? ledgerMeta?.address ?? null)
-      : activeWalletMode === "agent" && agentSession
-        ? agentSession.agentAddress
-        : activeWalletMode === "passkey" && passkeyWallet
-          ? passkeyWallet.contractId
-          : (passkeyWallet?.contractId ?? agentSession?.agentAddress ?? null);
+    activeWalletMode === "ledger" && ledgerAddress
+      ? ledgerAddress
+      : (passkeyWallet?.contractId ?? null);
 
-  const signer = useMemo<SessionKeySigner | PasskeySigner | LedgerWebHidSigner | null>(() => {
+  const signer = useMemo<PasskeySigner | LedgerWebHidSigner | null>(() => {
     if (activeWalletMode === "ledger" && ledgerSigner) {
       return ledgerSigner;
-    }
-    if (activeWalletMode === "agent" && agentSession) {
-      return new SessionKeySigner(agentSession.agentSecretKey);
     }
     if (passkeyWallet) {
       return new PasskeySigner(passkeyWallet.contractId, passkeyWallet.credentialId);
     }
     return null;
-  }, [activeWalletMode, ledgerSigner, agentSession, passkeyWallet]);
+  }, [activeWalletMode, ledgerSigner, passkeyWallet]);
 
   const activeSignerMode =
     activeWalletMode === "ledger" && ledgerSigner
       ? ("ledger-clear" as const)
-      : activeWalletMode === "agent" && agentSession
-        ? ("agent-vault" as const)
-        : ("passkey" as const);
+      : ("passkey" as const);
 
-  // Refine passkey platform-authenticator capability & refresh saved agent policy in background
+  // Refine passkey platform-authenticator capability
   useEffect(() => {
     void checkPasskeySupport().then((caps) => setPasskeySupported(caps.supported));
-    if (initialWalletState.agentSession) {
-      void fetchAgentBudget(initialWalletState.agentSession.agentAddress).then((pol) => {
-        if (pol) setAgentPolicy(pol);
-      });
-    }
-  }, [initialWalletState.agentSession]);
+  }, []);
 
   // Live wallet balance — never displays stale localStorage balances before the live fetch completes
   const walletBalanceQuery = useQuery({
@@ -302,14 +266,6 @@ export function App() {
     staleTime: 10_000,
     queryFn: async (): Promise<string> => {
       if (!activeAddress) throw new Error("No active wallet");
-      if (activeWalletMode === "agent") {
-        const policy = await fetchAgentBudget(activeAddress);
-        if (policy) {
-          setAgentPolicy(policy);
-          return policy.remainingUsdc;
-        }
-        return "0.00";
-      }
       if (activeWalletMode === "ledger") {
         const status = await fetchLedgerStatus(activeAddress);
         setLedgerStatus(status);
@@ -352,11 +308,13 @@ export function App() {
     if (!catalogQuery.data || !activeAddress) return;
     let cancelled = false;
     for (const item of catalogQuery.data) {
-      if (!item.unlocked || unlockedMap[item.slug]) continue;
+      const token = entitlements[item.slug];
+      // The server only marks purchases for a signed-in wallet. A saved token works without that.
+      const owned = item.unlocked || isTokenFor(token, activeAddress);
+      if (!owned || unlockedMap[item.slug]) continue;
       const headers: Record<string, string> = {
         "X-Payer-Address": activeAddress,
       };
-      const token = entitlements[item.slug];
       if (token) {
         headers["X-Entitlement-Token"] = token;
       }
@@ -452,44 +410,6 @@ export function App() {
     onError: (err) => setErrorBanner(err.message),
   });
 
-  const approveBudgetMutation = useMutation({
-    mutationFn: async () => {
-      if (!ledgerSigner) throw new Error("Connect your Ledger Nano S first.");
-      const activated = await approveAgentBudgetWithLedger({
-        ledger: ledgerSigner,
-        totalCapUsdc: budgetTotalCap,
-        perTxCapUsdc: budgetPerTxCap,
-        durationHours: 24,
-      });
-      const status = await fetchLedgerStatus(ledgerSigner.address);
-      return { activated, status };
-    },
-    onSuccess: ({ activated, status }) => {
-      setErrorBanner(null);
-      setLedgerStatus(status);
-      setAgentSession(activated);
-      setAgentPolicy(activated.policy);
-      selectWalletMode("agent");
-      queryClient.setQueryData(
-        ["wallet-balance", "agent", activated.agentAddress],
-        activated.policy.remainingUsdc,
-      );
-      localStorage.setItem(STORAGE_KEYS.agentSession, JSON.stringify(activated));
-      setTraces((prev) => [
-        {
-          id: crypto.randomUUID(),
-          timestamp: new Date().toLocaleTimeString(),
-          step: "POST /api/budget/activate",
-          status: 201,
-          summary: `Ledger approved ${activated.policy.totalCapUsdc} USDC Soroban BudgetVault (per-tx cap: ${activated.policy.perTxCapUsdc} USDC) for AI Agent ${activated.agentAddress.slice(0, 8)}…`,
-          explorerUrl: activated.createExplorerUrl,
-        },
-        ...prev,
-      ]);
-    },
-    onError: (err) => setErrorBanner(err.message),
-  });
-
   const startPasskeyMutation = useMutation({
     mutationFn: async () => {
       try {
@@ -525,7 +445,7 @@ export function App() {
   const unlockMutation = useMutation({
     mutationFn: async (item: CatalogItemPreview) => {
       if (!signer || !activeAddress) {
-        throw new Error("Connect a Touch ID, Ledger, or AI Agent account first.");
+        throw new Error("Connect a Touch ID or Ledger account first.");
       }
       setUnlockingSlug(item.slug);
       setUnlockStage("preparing");
@@ -540,21 +460,12 @@ export function App() {
           onStage: (stage) => setUnlockStage(stage),
           onTrace: (entry) => setTraces((prev) => [entry, ...prev]),
         });
-        let latestBalance = liveBalanceUsdc;
         const balanceMode = activeWalletMode;
         const balanceAddress = activeAddress;
-        if (activeSignerMode === "agent-vault" && agentSession) {
-          const updatedPolicy = await fetchAgentBudget(agentSession.agentAddress);
-          if (updatedPolicy) {
-            setAgentPolicy(updatedPolicy);
-            latestBalance = updatedPolicy.remainingUsdc;
-          }
-        } else {
-          latestBalance = await fetchDemoBalance(activeAddress);
-          if (activeSignerMode === "ledger-clear" && ledgerSigner) {
-            const st = await fetchLedgerStatus(ledgerSigner.address);
-            setLedgerStatus(st);
-          }
+        const latestBalance = await fetchDemoBalance(activeAddress);
+        if (activeSignerMode === "ledger-clear" && ledgerSigner) {
+          const st = await fetchLedgerStatus(ledgerSigner.address);
+          setLedgerStatus(st);
         }
         return { slug: item.slug, result, latestBalance, balanceMode, balanceAddress };
       } finally {
@@ -564,9 +475,7 @@ export function App() {
     },
     onSuccess: ({ slug, result, latestBalance, balanceMode, balanceAddress }) => {
       setErrorBanner(null);
-      if (latestBalance !== null) {
-        queryClient.setQueryData(["wallet-balance", balanceMode, balanceAddress], latestBalance);
-      }
+      queryClient.setQueryData(["wallet-balance", balanceMode, balanceAddress], latestBalance);
       setUnlockedMap((prev) => ({ ...prev, [slug]: result }));
       if (result.reusedEntitlement) {
         pushToast("You already bought this one. Nothing was charged.");
@@ -626,16 +535,8 @@ export function App() {
         accent: "sky",
       };
     }
-    if (activeWalletMode === "agent" && agentSession) {
-      return {
-        label: "AI Agent",
-        shortAddress: `${agentSession.agentAddress.slice(0, 5)}…${agentSession.agentAddress.slice(-4)}`,
-        balance: liveBalanceUsdc,
-        accent: "violet",
-      };
-    }
     return null;
-  }, [activeWalletMode, passkeyWallet, ledgerSigner, ledgerMeta, agentSession, liveBalanceUsdc]);
+  }, [activeWalletMode, passkeyWallet, ledgerSigner, ledgerMeta, liveBalanceUsdc]);
 
   if (pairCode) {
     return (
@@ -699,18 +600,6 @@ export function App() {
             connectLedgerMutation.mutate();
           }
         }}
-        agentSession={agentSession}
-        agentPolicy={agentPolicy}
-        onSelectAgent={() => {
-          if (agentSession && agentPolicy) {
-            selectWalletMode("agent");
-            void queryClient.invalidateQueries({
-              queryKey: ["wallet-balance", "agent", agentSession.agentAddress],
-            });
-          } else {
-            setShowLedgerConsole(true);
-          }
-        }}
         onOpenHardwareVault={() => setShowLedgerConsole(true)}
         verifiedHandle={profileQuery.data?.profile?.handle ?? null}
         onOpenAccountModal={() => setShowAccountModal(true)}
@@ -730,13 +619,6 @@ export function App() {
         isProbingLedger={isProbingLedger}
         isConnectingLedger={connectLedgerMutation.isPending}
         isActivatingUsdc={activateLedgerUsdcMutation.isPending}
-        isApprovingBudget={approveBudgetMutation.isPending}
-        agentSession={agentSession}
-        agentPolicy={agentPolicy}
-        budgetTotalCap={budgetTotalCap}
-        budgetPerTxCap={budgetPerTxCap}
-        onBudgetTotalCapChange={setBudgetTotalCap}
-        onBudgetPerTxCapChange={setBudgetPerTxCap}
         onProbeLedger={() => void probeLedgerHardware()}
         onConnectLedger={() => connectLedgerMutation.mutate()}
         onUseLedger={() => {
@@ -748,15 +630,6 @@ export function App() {
           }
         }}
         onActivateLedgerUsdc={() => activateLedgerUsdcMutation.mutate()}
-        onUseAgent={() => {
-          selectWalletMode("agent");
-          if (agentSession) {
-            void queryClient.invalidateQueries({
-              queryKey: ["wallet-balance", "agent", agentSession.agentAddress],
-            });
-          }
-        }}
-        onApproveBudget={() => approveBudgetMutation.mutate()}
       />
 
       <main
@@ -797,7 +670,6 @@ export function App() {
             signer={signer}
             signedIn={signedIn}
             verifiedHandle={profileQuery.data?.profile?.handle ?? null}
-            verifiedDisplayName={profileQuery.data?.profile?.displayName ?? null}
             onPublished={(trace) => {
               setTraces((prev) => [trace, ...prev]);
               setActiveTab("discover");
@@ -1003,7 +875,6 @@ export function App() {
         onClearTraces={() => setTraces([])}
         splitterData={splitterQuery.data}
         passkeyWallet={passkeyWallet}
-        agentSession={agentSession}
       />
 
       <ToastViewport toasts={toasts} onDismiss={dismissToast} />

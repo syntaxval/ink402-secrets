@@ -1,16 +1,10 @@
 import {
   type CatalogItemPreview,
-  type DemoAccountResponse,
   type PaymentReceipt,
   type PaymentRequiredChallenge,
   X402_HEADERS,
 } from "@ink402/shared";
-import {
-  createPasskeyCredential,
-  LedgerWebHidSigner,
-  PasskeySigner,
-  type SessionKeySigner,
-} from "@ink402/signers";
+import { createPasskeyCredential, LedgerWebHidSigner, PasskeySigner } from "@ink402/signers";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 
 export interface LedgerAccountStatus {
@@ -20,32 +14,6 @@ export interface LedgerAccountStatus {
   balanceUsdc: string;
   assetCode: string;
   assetIssuer: string;
-}
-
-export interface AgentBudgetPolicy {
-  vaultContractId: string;
-  vaultExplorerUrl: string;
-  owner: string;
-  agent: string;
-  totalCapUsdc: string;
-  perTxCapUsdc: string;
-  spentUsdc: string;
-  remainingUsdc: string;
-  expiresAtLedger: number;
-  currentLedger: number;
-  active: boolean;
-  isExpired: boolean;
-}
-
-export interface ActivatedAgentSession {
-  vaultContractId: string;
-  vaultExplorerUrl: string;
-  approvalTxHash: string;
-  createTxHash: string;
-  createExplorerUrl: string;
-  agentAddress: string;
-  agentSecretKey: string;
-  policy: AgentBudgetPolicy;
 }
 
 export async function fetchLedgerStatus(address: string): Promise<LedgerAccountStatus> {
@@ -91,64 +59,6 @@ export async function activateLedgerTestnetUsdc(
     fundTxHash: string;
     balanceUsdc: string;
   };
-}
-
-export async function approveAgentBudgetWithLedger(params: {
-  ledger: LedgerWebHidSigner;
-  totalCapUsdc: string;
-  perTxCapUsdc: string;
-  durationHours: number;
-}): Promise<ActivatedAgentSession> {
-  const prepRes = await fetch("/api/budget/prepare", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ledgerAddress: params.ledger.address,
-      totalCapUsdc: params.totalCapUsdc,
-      perTxCapUsdc: params.perTxCapUsdc,
-    }),
-  });
-  if (!prepRes.ok) {
-    const err = (await prepRes.json().catch(() => ({ error: "Prepare budget failed" }))) as {
-      error?: string;
-    };
-    throw new Error(err.error ?? "Failed to prepare budget approval");
-  }
-  const { unsignedTxXdr, networkPassphrase } = (await prepRes.json()) as {
-    unsignedTxXdr: string;
-    networkPassphrase: string;
-  };
-
-  const signedApprovalTxXdr = await params.ledger.signTransactionXdr(
-    unsignedTxXdr,
-    networkPassphrase,
-  );
-
-  const actRes = await fetch("/api/budget/activate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      signedApprovalTxXdr,
-      ledgerAddress: params.ledger.address,
-      totalCapUsdc: params.totalCapUsdc,
-      perTxCapUsdc: params.perTxCapUsdc,
-      durationHours: params.durationHours,
-    }),
-  });
-  if (!actRes.ok) {
-    const err = (await actRes.json().catch(() => ({ error: "Activate budget failed" }))) as {
-      error?: string;
-    };
-    throw new Error(err.error ?? "Failed to activate BudgetVault");
-  }
-  return (await actRes.json()) as ActivatedAgentSession;
-}
-
-export async function fetchAgentBudget(agentAddress: string): Promise<AgentBudgetPolicy | null> {
-  const res = await fetch(`/api/budget/${encodeURIComponent(agentAddress)}`);
-  if (!res.ok) return null;
-  const json = (await res.json()) as { active: boolean; policy?: AgentBudgetPolicy };
-  return json.policy ?? null;
 }
 
 export interface PasskeyWalletState {
@@ -224,8 +134,6 @@ export interface SplitterStatus {
     maxFeeBps: number;
     totalVolumeUsdc: string;
     totalPayments: number;
-    budgetVaultContractId?: string | null;
-    budgetVaultExplorerUrl?: string | null;
     passkeyWasmHash?: string | null;
   };
 }
@@ -453,12 +361,11 @@ export async function registerDeviceOnPairingTicket(params: {
 export async function completePairingTicket(params: {
   code: string;
   txHash: string;
-  explorerUrl: string;
 }): Promise<void> {
   await fetch(`/api/passkey/pairing/${encodeURIComponent(params.code)}/complete`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ txHash: params.txHash, explorerUrl: params.explorerUrl }),
+    body: JSON.stringify({ txHash: params.txHash }),
   });
 }
 
@@ -576,7 +483,6 @@ export interface UserProfile {
   handle: string | null;
   displayName: string | null;
   bio: string | null;
-  email?: string | null;
   attestationStatus: "unverified" | "attested" | "anchored";
   anchorTxHash: string | null;
   anchorExplorerUrl: string | null;
@@ -608,7 +514,7 @@ export async function resolveHandleOrWallet(
   return (await res.json()) as { found: boolean; profile?: UserProfile };
 }
 
-export type WalletSigner = SessionKeySigner | PasskeySigner | LedgerWebHidSigner;
+export type WalletSigner = PasskeySigner | LedgerWebHidSigner;
 
 async function readError(res: Response, fallback: string): Promise<Error> {
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -662,10 +568,9 @@ export async function ensureSignedIn(signer: WalletSigner): Promise<void> {
 
 export async function claimVerifiedHandle(params: {
   walletAddress: string;
-  signer: SessionKeySigner | PasskeySigner;
+  signer: PasskeySigner;
   handle: string;
   displayName?: string;
-  email?: string;
   bio?: string;
 }): Promise<{ verified: boolean; anchoringInBackground: boolean; profile: UserProfile }> {
   // 1. Request a one-time cryptographic challenge
@@ -684,29 +589,13 @@ export async function claimVerifiedHandle(params: {
     };
     throw new Error(err.error ?? "Failed to create attestation challenge");
   }
-  const { challengeHex, statement, rpId } = (await chalRes.json()) as {
+  const { challengeHex, rpId } = (await chalRes.json()) as {
     challengeHex: string;
-    statement: string;
     rpId: string;
   };
 
-  // 2. Sign the 32-byte challenge with Touch ID Passkey or Ed25519 key
-  let webauthn:
-    | {
-        credentialId: string;
-        signatureBase64: string;
-        authenticatorDataBase64: string;
-        clientDataJsonBase64: string;
-      }
-    | undefined;
-  let ed25519SignatureBase64: string | undefined;
-
-  if (params.signer instanceof PasskeySigner) {
-    webauthn = await params.signer.signSorobanAuthHash(challengeHex, rpId);
-  } else {
-    const signed = await params.signer.signAuthEntryPayload(new TextEncoder().encode(statement));
-    ed25519SignatureBase64 = signed.signatureBase64;
-  }
+  // 2. Sign the 32-byte challenge with Touch ID
+  const webauthn = await params.signer.signSorobanAuthHash(challengeHex, rpId);
 
   // 3. Submit signed attestation → instant Postgres save + background Stellar anchor
   const claimRes = await fetch("/api/accounts/claim-handle", {
@@ -717,11 +606,9 @@ export async function claimVerifiedHandle(params: {
       walletAddress: params.walletAddress,
       handle: params.handle,
       displayName: params.displayName,
-      email: params.email,
       bio: params.bio,
       challengeHex,
       webauthn,
-      ed25519SignatureBase64,
     }),
   });
   if (!claimRes.ok) {
@@ -739,7 +626,6 @@ export async function claimVerifiedHandle(params: {
 
 export async function updateMyProfile(patch: {
   displayName?: string;
-  email?: string;
   bio?: string;
 }): Promise<{ profile: UserProfile }> {
   const res = await fetch("/api/accounts/profile", {
@@ -761,6 +647,19 @@ export async function fetchSplitterStatus(): Promise<SplitterStatus> {
   const res = await fetch("/api/splitter");
   if (!res.ok) return { active: false, mode: "unknown" };
   return (await res.json()) as SplitterStatus;
+}
+
+/**
+ * True if this purchase token was issued to `address`. The server checks tokens for real. This only
+ * avoids sending one that belongs to another wallet.
+ */
+export function isTokenFor(token: string | undefined, address: string): boolean {
+  try {
+    const payload = (token?.split(".")[0] ?? "").replace(/-/g, "+").replace(/_/g, "/");
+    return decodeBase64Json<{ buyerAddress?: string }>(payload).buyerAddress === address;
+  } catch {
+    return false;
+  }
 }
 
 export interface HttpTraceEntry {
@@ -811,48 +710,12 @@ function decodeBase64Json<T>(raw: string): T {
   return JSON.parse(new TextDecoder().decode(bytes)) as T;
 }
 
-function buildCanonicalChallenge(params: {
-  network: string;
-  asset: string;
-  payTo: string;
-  amount: string;
-  itemSlug: string;
-  payer: string;
-  nonce: string;
-  expirationLedger: number;
-}): Uint8Array {
-  return new TextEncoder().encode(
-    [
-      "ink402:x402:v2",
-      params.network,
-      params.asset,
-      params.payTo,
-      params.amount,
-      params.itemSlug,
-      params.payer,
-      params.nonce,
-      String(params.expirationLedger),
-    ].join("|"),
-  );
-}
-
 export async function fetchCatalog(buyer?: string): Promise<CatalogItemPreview[]> {
   const query = buyer ? `?buyer=${encodeURIComponent(buyer)}` : "";
   const res = await fetch(`/api/catalog${query}`);
   if (!res.ok) throw new Error("Failed to load catalog");
   const json = (await res.json()) as { items: CatalogItemPreview[] };
   return json.items;
-}
-
-export async function provisionDemoAccount(fresh = false): Promise<DemoAccountResponse> {
-  const res = await fetch(`/api/demo/account${fresh ? "?fresh=true" : ""}`, { method: "POST" });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({ error: "Failed to provision demo account" }))) as {
-      error?: string;
-    };
-    throw new Error(err.error ?? "Failed to provision demo account");
-  }
-  return (await res.json()) as DemoAccountResponse;
 }
 
 export async function publishCreatorItem(form: FormData): Promise<CatalogItemPreview> {
@@ -946,7 +809,7 @@ export async function fetchDemoBalance(address: string): Promise<string> {
 export async function unlockItemWithX402(params: {
   slug: string;
   signer: WalletSigner;
-  signerMode?: "demo" | "passkey" | "ledger-clear" | "agent-vault";
+  signerMode?: "passkey" | "ledger-clear";
   existingEntitlementToken?: string;
   tipUsdc?: string;
   onStage?: (stage: UnlockStage) => void;
@@ -968,7 +831,7 @@ export async function unlockItemWithX402(params: {
   if (tipUsdc && Number(tipUsdc) > 0) {
     initialHeaders[X402_HEADERS.tipUsdc] = tipUsdc;
   }
-  if (signerMode === "ledger-clear" || signerMode === "agent-vault") {
+  if (signerMode === "ledger-clear") {
     initialHeaders[X402_HEADERS.signerKind] = signerMode;
   }
 
@@ -1009,18 +872,6 @@ export async function unlockItemWithX402(params: {
     throw new Error("Empty payment requirements in 402 challenge");
   }
 
-  if (requirement.extra.escalationReason) {
-    onTrace({
-      id: crypto.randomUUID(),
-      timestamp: now(),
-      step: `GET /api/items/${slug} (Budget Cap Enforced)`,
-      status: 402,
-      summary: `Blocked by Soroban BudgetVault: ${requirement.extra.escalationReason}`,
-      payload: challenge,
-    });
-    throw new Error(requirement.extra.escalationReason);
-  }
-
   const isPasskeyLive =
     requirement.extra.mode === "testnet_live" &&
     requirement.extra.authScheme === "soroban_passkey_auth" &&
@@ -1054,16 +905,14 @@ export async function unlockItemWithX402(params: {
       ? `Payment Required: ${requirement.amountUsdc} USDC${tipNote}${splitNote} • Prompting Touch ID / Passkey (secp256r1)…`
       : signer instanceof LedgerWebHidSigner
         ? `Payment Required: ${requirement.amountUsdc} USDC${tipNote}${splitNote} • Confirm on your Ledger Nano S screen…`
-        : signerMode === "agent-vault"
-          ? `Payment Required: ${requirement.amountUsdc} USDC${tipNote}${splitNote} • Autonomous Agent signing BudgetVault.spend…`
-          : isLive
-            ? `Payment Required: ${requirement.amountUsdc} USDC${tipNote}${splitNote} • Signing gasless Soroban FeeBump…`
-            : `Payment Required: ${requirement.amountUsdc} USDC (${requirement.network})`,
+        : isLive
+          ? `Payment Required: ${requirement.amountUsdc} USDC${tipNote}${splitNote} • Signing gasless Soroban FeeBump…`
+          : `Payment Required: ${requirement.amountUsdc} USDC (${requirement.network})`,
     headers: { [X402_HEADERS.paymentRequired]: `${rawChallenge.slice(0, 44)}...` },
     payload: challenge,
   });
 
-  // 2. Sign via WebAuthn Passkey (secp256r1), Ledger WebHID, Agent Vault, or Demo Wallet
+  // 2. Sign via WebAuthn Passkey (secp256r1), or Ledger WebHID
   onStage?.("biometric");
   const nonce = `ink402-${crypto.randomUUID()}`;
   const expirationLedger =
@@ -1110,29 +959,6 @@ export async function unlockItemWithX402(params: {
       expirationLedger,
       signedTransactionXdr,
       mode: "testnet_live" as const,
-    });
-  } else if (!(signer instanceof PasskeySigner) && !(signer instanceof LedgerWebHidSigner)) {
-    const messageBytes = buildCanonicalChallenge({
-      network: requirement.network,
-      asset: requirement.asset,
-      payTo: requirement.payTo,
-      amount: requirement.amount,
-      itemSlug: slug,
-      payer,
-      nonce,
-      expirationLedger,
-    });
-    const signed = await signer.signAuthEntryPayload(messageBytes);
-    encodedSignature = encodeBase64Json({
-      x402Version: 2 as const,
-      scheme: "exact" as const,
-      network: requirement.network,
-      payer,
-      nonce,
-      expirationLedger,
-      signature: signed.signatureBase64,
-      authEntryHash: signed.authEntryHashHex,
-      mode: "testnet_simulated" as const,
     });
   } else if (signer instanceof PasskeySigner) {
     // Simulated local dev harness (`pnpm dev:sim`) — bypasses live Soroban RPC while testing UI & streaming

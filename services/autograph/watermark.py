@@ -48,6 +48,18 @@ class ExtractResult:
     blocks_sampled: int
 
 
+# A small file can unpack into a huge picture and use up all memory.
+MAX_PIXELS = 25_000_000
+
+
+def _open_image(image_bytes: bytes) -> Image.Image:
+    # Reads only the header, so the size is known before anything is unpacked.
+    img = Image.open(io.BytesIO(image_bytes))
+    if img.width * img.height > MAX_PIXELS:
+        raise ValueError("Image has too many pixels")
+    return img
+
+
 def _crc16(data: bytes) -> int:
     return zlib.crc32(data) & 0xFFFF
 
@@ -102,7 +114,7 @@ class DctWatermarkEngine:
         original_sha256 = hashlib.sha256(image_bytes).hexdigest()
         bits = _id_to_bits(autograph_id)
 
-        img = Image.open(io.BytesIO(image_bytes)).convert("YCbCr")
+        img = _open_image(image_bytes).convert("YCbCr")
         ycbcr = np.array(img, dtype=np.float32)
         orig_y = ycbcr[:, :, 0].copy()
         y = ycbcr[:, :, 0]
@@ -166,7 +178,7 @@ class DctWatermarkEngine:
         )
 
     def extract(self, image_bytes: bytes) -> ExtractResult:
-        img = Image.open(io.BytesIO(image_bytes)).convert("YCbCr")
+        img = _open_image(image_bytes).convert("YCbCr")
         y = np.array(img, dtype=np.float32)[:, :, 0]
 
         h, w = y.shape

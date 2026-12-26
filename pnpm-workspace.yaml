@@ -4,3 +4,7 @@ packages:
 
 allowBuilds:
   esbuild: true
+# Security fixes that the packages depending on these haven't picked up yet.
+overrides:
+  axios: ^1.22.0
+  hono: ^4.13.26

@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { type PaymentRequiredChallenge, X402_HEADERS } from "@ink402/shared";
 import { SessionKeySigner } from "@ink402/signers";
-import { StrKey } from "@stellar/stellar-sdk";
+import { StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { MemoryStore } from "./store.js";
@@ -142,7 +142,6 @@ describe("wallet proof", () => {
     };
     const buyer = new SessionKeySigner(demo.secretKey);
     const sale = await buy(app, "banana-bread", buyer);
-    const boughtCookie = sale.headers.get("set-cookie")?.split(";")[0] ?? "";
 
     const owned = async (cookie: string) => {
       const res = await app.request(`/api/catalog?buyer=${demo.address}`, {
@@ -154,8 +153,8 @@ describe("wallet proof", () => {
     expect(await owned("")).toEqual([]);
     expect(await owned(await signIn(app, new SessionKeySigner()))).toEqual([]);
     expect(await owned(await signIn(app, buyer))).toEqual(["banana-bread"]);
-    // Paying proved the wallet, so no second signature is needed.
-    expect(await owned(boughtCookie)).toEqual(["banana-bread"]);
+    // Old payments are public on Stellar, so paying never signs anyone in.
+    expect(sale.headers.get("set-cookie")).toBeNull();
 
     const wallet = await (await app.request(`/api/demo/account/${demo.address}`)).text();
     expect(wallet).not.toContain("banana-bread");
@@ -185,6 +184,10 @@ describe("wallet proof", () => {
     const victimAddress = await victim.getAddress();
 
     const challenge = await requestSignIn(app, victimAddress);
+    // The wallet's screen names the website, so a copycat site can't hide where this goes.
+    const shown = TransactionBuilder.fromXDR(challenge.transactionXdr, challenge.networkPassphrase)
+      .operations[0];
+    expect(shown).toMatchObject({ type: "manageData", name: "localhost sign in" });
     const forged = await submitSignIn(app, victimAddress, new SessionKeySigner(), challenge);
     expect(forged.status).toBe(401);
     expect(forged.headers.get("set-cookie")).toBeNull();
@@ -208,10 +211,15 @@ describe("wallet proof", () => {
       publicKeyHex: owner.publicKeyHex,
     });
 
-    const attempt = async (key: ReturnType<typeof makeKey>, credentialId: string) => {
+    const attempt = async (
+      key: ReturnType<typeof makeKey>,
+      credentialId: string,
+      { site = "localhost", flags = 0x05 } = {},
+    ) => {
       const { challengeHex } = await requestSignIn(app, walletAddress);
       const authData = Buffer.alloc(37);
-      authData[32] = 0x01;
+      createHash("sha256").update(site).digest().copy(authData);
+      authData[32] = flags;
       const clientData = Buffer.from(
         JSON.stringify({
           type: "webauthn.get",
@@ -243,6 +251,9 @@ describe("wallet proof", () => {
 
     expect(await attempt(attacker, "owner-device")).toBe(401);
     expect(await attempt(attacker, "attacker-device")).toBe(401);
+    // Used on another website, or without a fingerprint, face or PIN.
+    expect(await attempt(owner, "owner-device", { site: "evil.example" })).toBe(401);
+    expect(await attempt(owner, "owner-device", { flags: 0x01 })).toBe(401);
     expect(await attempt(owner, "owner-device")).toBe(200);
   });
 
@@ -287,6 +298,46 @@ describe("wallet proof", () => {
     expect((await app.request(`/api/items/${item.slug}`)).status).toBe(402);
     expect((await patch(authorCookie)).status).toBe(200);
     expect((await app.request(`/api/items/${item.slug}`)).status).toBe(410);
+  });
+});
+
+describe("limits", () => {
+  it("refuses secrets that are too long, too cheap or too dear", async () => {
+    const app = createApp({ mode: "simulated" });
+    const cookie = await signIn(app, new SessionKeySigner());
+    const bad: Record<string, string>[] = [
+      { title: "x".repeat(81) },
+      { summary: "x".repeat(201) },
+      { contentText: "x".repeat(2_001) },
+      { priceUsdc: "0" },
+      { priceUsdc: "0.0000001" },
+      { priceUsdc: "10001" },
+    ];
+    for (const fields of bad) expect((await publish(app, cookie, fields)).status).toBe(400);
+    expect((await publish(app, cookie, { contentText: "x".repeat(100_000) })).status).toBe(413);
+    expect((await publish(app, cookie)).status).toBe(201);
+  });
+
+  it("stops one wallet, and one network address, from flooding the site", async () => {
+    const app = createApp({ mode: "simulated" });
+    const first = await signIn(app, new SessionKeySigner());
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await publish(app, first)).status);
+    expect(statuses.filter((s) => s === 201)).toHaveLength(10);
+    expect(statuses.at(-1)).toBe(429);
+
+    const second = await signIn(app, new SessionKeySigner());
+    const more: number[] = [];
+    for (let i = 0; i < 10; i++) more.push((await publish(app, second)).status);
+    expect(more.filter((s) => s === 201)).toHaveLength(9);
+    expect(more.at(-1)).toBe(429);
+  });
+
+  it("shows only a proven name next to a secret", async () => {
+    const app = createApp({ mode: "simulated" });
+    const cookie = await signIn(app, new SessionKeySigner());
+    const res = await publish(app, cookie, { creatorName: "@someone_famous" });
+    expect(await res.json()).toMatchObject({ item: { creatorName: "Anonymous" } });
   });
 });
 
@@ -455,7 +506,6 @@ describe("ink402 x402 API flow", () => {
         walletAddress,
         handle: "cygnus_dev",
         displayName: "Cygnus Creator",
-        email: "creator@example.com",
         challengeHex,
         ed25519SignatureBase64: signed.signatureBase64,
       }),

@@ -21,7 +21,12 @@ const HANDLE_REGEX = /^[a-z0-9_]{3,24}$/;
 // Standard 26-byte SPKI DER prefix for uncompressed NIST P-256 (secp256r1) public keys
 const P256_SPKI_PREFIX = Buffer.from("3059301306072a8648ce3d020106082a8648ce3d030107034200", "hex");
 
+/** Challenges live in memory, so there is a limit on how many can be open. */
+const MAX_OPEN_CHALLENGES = 10_000;
+
 interface PendingChallenge {
+  /** The website this challenge is for. */
+  site: string;
   walletAddress: string;
   action: "signin" | "claim_handle";
   handle?: string;
@@ -43,6 +48,7 @@ function normalizeHandle(raw: string): string {
 
 function verifyWebAuthnAssertion(params: {
   publicKeyHex: string;
+  site: string;
   challengeBytes: Buffer;
   signatureBase64: string;
   authenticatorDataBase64: string;
@@ -56,13 +62,25 @@ function verifyWebAuthnAssertion(params: {
   const clientData = Buffer.from(params.clientDataJsonBase64, "base64");
   if (sigBytes.length !== 64 || authData.length < 37) return false;
 
-  // Check User Present (UP) flag
-  if (((authData[32] ?? 0) & 0x01) === 0) return false;
+  // The first 32 bytes say which website the passkey was used on.
+  const siteHash = createHash("sha256").update(params.site).digest();
+  if (!authData.subarray(0, 32).equals(siteHash)) return false;
 
-  // Check clientDataJSON binds this exact challenge as base64url
-  const expectedChallengeB64Url = params.challengeBytes.toString("base64url");
-  const clientDataStr = clientData.toString("utf8");
-  if (!clientDataStr.includes(`"challenge":"${expectedChallengeB64Url}"`)) {
+  // The person was there (0x01) and unlocked the device with a fingerprint, face or PIN (0x04).
+  if (((authData[32] ?? 0) & 0x05) !== 0x05) return false;
+
+  try {
+    const client = JSON.parse(clientData.toString("utf8")) as {
+      type?: unknown;
+      challenge?: unknown;
+    };
+    if (
+      client.type !== "webauthn.get" ||
+      client.challenge !== params.challengeBytes.toString("base64url")
+    ) {
+      return false;
+    }
+  } catch {
     return false;
   }
 
@@ -76,16 +94,24 @@ function verifyWebAuthnAssertion(params: {
 
 /**
  * Sign-in for G... wallets, in the style of SEP-10. The sequence number is 0, so Stellar can
- * never accept this transaction. A Ledger shows it on screen without blind signing.
+ * never accept this transaction. A Ledger shows it on screen without blind signing. It names the
+ * website, so a buyer can see when another site is asking them to sign in here.
  */
-function buildSignInTransaction(walletAddress: string, challengeHex: string): Transaction {
+function buildSignInTransaction(
+  walletAddress: string,
+  challengeHex: string,
+  site: string,
+): Transaction {
   return new TransactionBuilder(new Account(walletAddress, "-1"), {
     fee: "100",
     networkPassphrase: Networks.TESTNET,
     timebounds: { minTime: 0, maxTime: 1 },
   })
     .addOperation(
-      Operation.manageData({ name: "ink402 sign in", value: Buffer.from(challengeHex, "hex") }),
+      Operation.manageData({
+        name: `${site} sign in`.slice(0, 64),
+        value: Buffer.from(challengeHex, "hex"),
+      }),
     )
     .build();
 }
@@ -94,10 +120,11 @@ function verifySignInTransaction(
   walletAddress: string,
   challengeHex: string,
   signedTransactionXdr: string,
+  site: string,
 ): boolean {
   try {
     // Rebuild the expected transaction, and take only the signatures from the caller.
-    const expectedHash = buildSignInTransaction(walletAddress, challengeHex).hash();
+    const expectedHash = buildSignInTransaction(walletAddress, challengeHex, site).hash();
     const signed = TransactionBuilder.fromXDR(signedTransactionXdr, Networks.TESTNET);
     const keypair = Keypair.fromPublicKey(walletAddress);
     return signed.signatures.some((s) => keypair.verify(expectedHash, s.signature));
@@ -113,13 +140,12 @@ interface WebAuthnBody {
   clientDataJsonBase64: string;
 }
 
-function formatPublicProfile(profile: UserProfileRecord, includePrivate = false) {
+function formatPublicProfile(profile: UserProfileRecord) {
   return {
     walletAddress: profile.walletAddress,
     handle: profile.handle,
     displayName: profile.displayName,
     bio: profile.bio,
-    ...(includePrivate ? { email: profile.email } : {}),
     attestationStatus: profile.attestationStatus,
     anchorTxHash: profile.anchorTxHash,
     anchorExplorerUrl: profile.anchorTxHash
@@ -196,14 +222,19 @@ export function createAccountsRouter(deps: {
       }
     }
 
+    if (challenges.size >= MAX_OPEN_CHALLENGES) {
+      return c.json({ error: "The server is busy. Please try again in a minute." }, 503);
+    }
+    const rpId = resolveRequestRpId(c);
     const nonce = randomBytes(16).toString("hex");
     const statement =
       action === "claim_handle"
-        ? `ink402:claim:@${normalizedHandle}:${walletAddress}:${nonce}`
-        : `ink402:signin:${walletAddress}:${nonce}`;
+        ? `ink402:claim:${rpId}:@${normalizedHandle}:${walletAddress}:${nonce}`
+        : `ink402:signin:${rpId}:${walletAddress}:${nonce}`;
     const challengeHex = sha256Hex(statement);
 
     challenges.set(challengeHex, {
+      site: rpId,
       walletAddress,
       action,
       handle: normalizedHandle,
@@ -211,9 +242,8 @@ export function createAccountsRouter(deps: {
       expiresAtMs: Date.now() + CHALLENGE_TTL_MS,
     });
 
-    const rpId = resolveRequestRpId(c);
     if (action === "signin" && StrKey.isValidEd25519PublicKey(walletAddress)) {
-      const transactionXdr = buildSignInTransaction(walletAddress, challengeHex).toXDR();
+      const transactionXdr = buildSignInTransaction(walletAddress, challengeHex, rpId).toXDR();
       return c.json({
         challengeHex,
         statement,
@@ -257,13 +287,19 @@ export function createAccountsRouter(deps: {
         publicKeyHex !== null &&
         verifyWebAuthnAssertion({
           publicKeyHex,
+          site: pending.site,
           challengeBytes: Buffer.from(challengeHex, "hex"),
           signatureBase64: body.webauthn.signatureBase64,
           authenticatorDataBase64: body.webauthn.authenticatorDataBase64,
           clientDataJsonBase64: body.webauthn.clientDataJsonBase64,
         });
     } else if (typeof body?.signedTransactionXdr === "string") {
-      verified = verifySignInTransaction(walletAddress, challengeHex, body.signedTransactionXdr);
+      verified = verifySignInTransaction(
+        walletAddress,
+        challengeHex,
+        body.signedTransactionXdr,
+        pending.site,
+      );
     }
 
     if (!verified) {
@@ -285,7 +321,6 @@ export function createAccountsRouter(deps: {
       walletAddress?: unknown;
       handle?: unknown;
       displayName?: unknown;
-      email?: unknown;
       bio?: unknown;
       challengeHex?: unknown;
       webauthn?: WebAuthnBody;
@@ -337,6 +372,7 @@ export function createAccountsRouter(deps: {
       }
       verified = verifyWebAuthnAssertion({
         publicKeyHex: resolvedPubKeyHex,
+        site: pending.site,
         challengeBytes,
         signatureBase64: body.webauthn.signatureBase64,
         authenticatorDataBase64: body.webauthn.authenticatorDataBase64,
@@ -366,10 +402,6 @@ export function createAccountsRouter(deps: {
       typeof body?.displayName === "string" && body.displayName.trim().length > 0
         ? body.displayName.trim().slice(0, 64)
         : `@${handle}`;
-    const email =
-      typeof body?.email === "string" && body.email.trim().length > 0
-        ? body.email.trim().toLowerCase().slice(0, 120)
-        : null;
     const bio =
       typeof body?.bio === "string" && body.bio.trim().length > 0
         ? body.bio.trim().slice(0, 240)
@@ -380,7 +412,6 @@ export function createAccountsRouter(deps: {
       walletAddress,
       handle,
       displayName,
-      email,
       bio,
       credentialId,
       publicKeyHex: resolvedPubKeyHex,
@@ -406,7 +437,7 @@ export function createAccountsRouter(deps: {
       {
         verified: true,
         anchoringInBackground: mode === "live" && Boolean(relayer),
-        profile: formatPublicProfile(profile, true),
+        profile: formatPublicProfile(profile),
       },
       201,
     );
@@ -422,7 +453,7 @@ export function createAccountsRouter(deps: {
       return c.json({
         authenticated: true,
         walletAddress: session.walletAddress,
-        profile: profile ? formatPublicProfile(profile, true) : null,
+        profile: profile ? formatPublicProfile(profile) : null,
       });
     }
 
@@ -431,7 +462,7 @@ export function createAccountsRouter(deps: {
       return c.json({
         authenticated: false,
         walletAddress: walletParam,
-        profile: profile ? formatPublicProfile(profile, false) : null,
+        profile: profile ? formatPublicProfile(profile) : null,
       });
     }
 
@@ -454,11 +485,11 @@ export function createAccountsRouter(deps: {
 
     return c.json({
       found: true,
-      profile: formatPublicProfile(profile, false),
+      profile: formatPublicProfile(profile),
     });
   });
 
-  /** Update optional profile metadata (displayName, email, bio) for the signed-in session. */
+  /** Update optional profile metadata (displayName, bio) for the signed-in session. */
   router.patch("/profile", async (c) => {
     await ensureSeeded();
     const session = await readSession(c, store);
@@ -466,7 +497,6 @@ export function createAccountsRouter(deps: {
 
     const body = (await c.req.json().catch(() => null)) as {
       displayName?: unknown;
-      email?: unknown;
       bio?: unknown;
     } | null;
 
@@ -475,13 +505,10 @@ export function createAccountsRouter(deps: {
       ...(typeof body?.displayName === "string"
         ? { displayName: body.displayName.trim().slice(0, 64) || null }
         : {}),
-      ...(typeof body?.email === "string"
-        ? { email: body.email.trim().toLowerCase().slice(0, 120) || null }
-        : {}),
       ...(typeof body?.bio === "string" ? { bio: body.bio.trim().slice(0, 240) || null } : {}),
     });
 
-    return c.json({ profile: formatPublicProfile(updated, true) });
+    return c.json({ profile: formatPublicProfile(updated) });
   });
 
   router.post("/logout", async (c) => {

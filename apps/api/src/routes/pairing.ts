@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
+import { getStellarExplorerTxUrl, STELLAR_NETWORKS } from "@ink402/shared";
 import { StrKey } from "@stellar/stellar-sdk";
 import { Hono } from "hono";
 import { resolveRequestRpId } from "../lib/rp-id.js";
 
+/** Tickets live in memory, so there is a limit on how many can be open. */
+const MAX_OPEN_TICKETS = 10_000;
 const PAIRING_TTL_MS = 2 * 60 * 1000; // 2 minutes
 
 export interface PairingTicket {
@@ -45,6 +48,10 @@ export function createPairingRouter() {
     const contractId = typeof body?.contractId === "string" ? body.contractId.trim() : "";
     if (!StrKey.isValidContract(contractId)) {
       return c.json({ error: "Valid Soroban PasskeyAccount contractId (C...) is required" }, 400);
+    }
+
+    if (tickets.size >= MAX_OPEN_TICKETS) {
+      return c.json({ error: "The server is busy. Please try again in a minute." }, 503);
     }
 
     const deviceLabel =
@@ -127,7 +134,7 @@ export function createPairingRouter() {
 
     const credentialId = typeof body?.credentialId === "string" ? body.credentialId.trim() : "";
     const publicKeyHex = typeof body?.publicKeyHex === "string" ? body.publicKeyHex.trim() : "";
-    if (!credentialId || !/^04[0-9a-f]{128}$/i.test(publicKeyHex)) {
+    if (!credentialId || credentialId.length > 1024 || !/^04[0-9a-f]{128}$/i.test(publicKeyHex)) {
       return c.json(
         { error: "Valid credentialId and 65-byte uncompressed P-256 publicKeyHex required" },
         400,
@@ -160,11 +167,15 @@ export function createPairingRouter() {
     }
     const body = (await c.req.json().catch(() => null)) as {
       txHash?: unknown;
-      explorerUrl?: unknown;
     } | null;
+    const txHash = typeof body?.txHash === "string" ? body.txHash : "";
+    if (ticket.status !== "device_ready" || !/^[0-9a-f]{64}$/i.test(txHash)) {
+      return c.json({ error: "This pairing isn't ready to complete" }, 409);
+    }
     ticket.status = "completed";
-    ticket.txHash = typeof body?.txHash === "string" ? body.txHash : null;
-    ticket.explorerUrl = typeof body?.explorerUrl === "string" ? body.explorerUrl : null;
+    ticket.txHash = txHash;
+    // Built here, so the other device never shows a link that a caller chose.
+    ticket.explorerUrl = getStellarExplorerTxUrl(STELLAR_NETWORKS.testnet, txHash);
     return c.json({ ok: true, status: ticket.status });
   });
 

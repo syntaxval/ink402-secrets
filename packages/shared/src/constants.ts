@@ -12,6 +12,15 @@ export const USDC_CONTRACT_ADDRESSES: Record<StellarNetworkId, string> = {
 
 export const STELLAR_TOKEN_DECIMALS = 7;
 
+/** Checked by the server, and used by the website as input limits. */
+export const SECRET_LIMITS = {
+  titleChars: 80,
+  teaserChars: 200,
+  secretChars: 2_000,
+  minPriceUsdc: 0.01,
+  maxPriceUsdc: 10_000,
+} as const;
+
 export const X402_HEADERS = {
   paymentRequired: "PAYMENT-REQUIRED",
   paymentSignature: "PAYMENT-SIGNATURE",

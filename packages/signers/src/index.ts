@@ -25,5 +25,6 @@ export {
   PasskeySigner,
   type WebAuthnAssertionPayload,
 } from "./passkey-signer.js";
+export { maxSpendOfPayment } from "./payment-guard.js";
 export { SessionKeySigner, verifyEd25519AuthEntrySignature } from "./session-signer.js";
 export type { AppSigner, AuthEntrySignatureResult, SignerKind } from "./types.js";

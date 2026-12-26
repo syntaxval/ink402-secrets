@@ -94,3 +94,17 @@ def test_fastapi_endpoints_roundtrip() -> None:
     assert verified["detected"] is True
     assert verified["autographId"] == "0123456789abcdef"
     assert verified["crcValid"] is True
+
+
+def test_refuses_images_that_unpack_too_large() -> None:
+    from fastapi.testclient import TestClient
+    from main import MAX_UPLOAD_BYTES, app
+
+    client = TestClient(app)
+    buf = io.BytesIO()
+    Image.new("L", (6000, 6000)).save(buf, format="PNG")
+    assert len(buf.getvalue()) < 100_000
+    res = client.post("/verify/image", files={"file": ("bomb.png", buf.getvalue(), "image/png")})
+    assert res.status_code == 400
+    big = b"0" * (MAX_UPLOAD_BYTES + 1)
+    assert client.post("/verify/image", files={"file": ("big.png", big, "image/png")}).status_code == 413

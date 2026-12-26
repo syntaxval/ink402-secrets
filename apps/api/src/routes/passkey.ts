@@ -31,7 +31,7 @@ export function createPasskeyRouter(deps: {
 
     const credentialId = typeof body?.credentialId === "string" ? body.credentialId.trim() : "";
     const publicKeyHex = typeof body?.publicKeyHex === "string" ? body.publicKeyHex.trim() : "";
-    if (!credentialId || !/^04[0-9a-f]{128}$/i.test(publicKeyHex)) {
+    if (!credentialId || credentialId.length > 1024 || !/^04[0-9a-f]{128}$/i.test(publicKeyHex)) {
       return c.json(
         {
           error: "Valid credentialId and 65-byte uncompressed P-256 publicKeyHex (04...) required",

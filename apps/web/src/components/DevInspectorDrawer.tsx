@@ -1,11 +1,6 @@
-import { Bot, ExternalLink, Fingerprint, Layers, Terminal, Trash2, X } from "lucide-react";
+import { ExternalLink, Fingerprint, Layers, Terminal, Trash2, X } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
-import type {
-  ActivatedAgentSession,
-  HttpTraceEntry,
-  PasskeyWalletState,
-  SplitterStatus,
-} from "../lib/x402-client.js";
+import type { HttpTraceEntry, PasskeyWalletState, SplitterStatus } from "../lib/x402-client.js";
 
 export interface DevInspectorDrawerProps {
   open: boolean;
@@ -14,7 +9,6 @@ export interface DevInspectorDrawerProps {
   onClearTraces: () => void;
   splitterData?: SplitterStatus;
   passkeyWallet: PasskeyWalletState | null;
-  agentSession: ActivatedAgentSession | null;
 }
 
 function shortId(id: string): string {
@@ -28,7 +22,6 @@ export function DevInspectorDrawer({
   onClearTraces,
   splitterData,
   passkeyWallet,
-  agentSession,
 }: DevInspectorDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
@@ -44,10 +37,6 @@ export function DevInspectorDrawer({
   }, [open]);
 
   const splitter = splitterData?.active ? splitterData.splitter : undefined;
-  const budgetVaultId = splitter?.budgetVaultContractId ?? agentSession?.vaultContractId ?? null;
-  const budgetVaultUrl =
-    splitter?.budgetVaultExplorerUrl ??
-    (budgetVaultId ? `https://stellar.expert/explorer/testnet/contract/${budgetVaultId}` : null);
 
   return (
     <dialog
@@ -147,30 +136,6 @@ export function DevInspectorDrawer({
                 rel="noreferrer"
                 title={`View PasskeyAccount (${passkeyWallet.contractId}) on Stellar Expert`}
                 className="shrink-0 rounded-md p-1 text-slate-400 transition hover:bg-slate-800 hover:text-amber-300"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
-          </div>
-
-          {/* 3. Ink402BudgetVault */}
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-900/70 px-3 py-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-200">
-                <Bot className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                <span className="truncate">Ink402BudgetVault</span>
-              </div>
-              <div className="truncate font-mono text-[10px] text-slate-400">
-                {budgetVaultId ? shortId(budgetVaultId) : "Testnet only"}
-              </div>
-            </div>
-            {budgetVaultUrl && (
-              <a
-                href={budgetVaultUrl}
-                target="_blank"
-                rel="noreferrer"
-                title={`View Ink402BudgetVault (${budgetVaultId}) on Stellar Expert`}
-                className="shrink-0 rounded-md p-1 text-slate-400 transition hover:bg-slate-800 hover:text-sky-300"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>

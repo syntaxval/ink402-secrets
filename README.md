@@ -1,6 +1,6 @@
 # ink402
 
-Permissionless HTTP 402 content paywalls, forensic **Autographs**, and Ledger-governed spending budgets on **Stellar (Soroban + USDC)**.
+Anonymous secrets for sale, paid with HTTP 402 in USDC on **Stellar**.
 
 ## Where this is going
 
@@ -16,6 +16,7 @@ See [`docs/architecture.md`](./docs/architecture.md) for the complete architectu
 apps/
   web/              # Vite + React 19 + Tailwind CSS v4 frontend & Live Testnet Demo
   api/              # Node + Hono + Zod + Drizzle x402 Resource Server
+  mcp/              # Optional tool that lets an AI agent buy secrets
 packages/
   shared/           # Shared Zod schemas, x402 types, pricing & catalog models
   signers/          # Unified AppSigner interface (SessionKey, Passkey, Ledger DMK)
@@ -46,3 +47,33 @@ pnpm dev
 - `pnpm typecheck` — Run TypeScript typechecking across all packages
 - `pnpm lint` — Run Biome lint & format checks
 - `pnpm build` — Build all packages and apps
+
+## Running a server for other people
+
+Testnet only for now. The contracts still have known problems and nobody outside the project has reviewed them.
+
+| Variable             | Meaning                                                                                                                                        |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WEBAUTHN_RP_ID`     | Your domain, for example `secrets.example`. Sign-in messages name it, so set it before anyone else uses the server.                            |
+| `ENTITLEMENT_SECRET` | A long random value. Without it, proofs of purchase stop working when the server restarts, and buyers have to sign in again.                   |
+| `INK402_TRUST_PROXY` | Set to `1` only if a proxy you control adds the last `X-Forwarded-For` entry. Request limits then count the real visitor instead of the proxy. |
+
+After pulling changes, run `pnpm --filter @ink402/api exec drizzle-kit push` to update the database.
+
+The server saves each payment before sending it to Stellar. If it stops halfway, it checks the payment again on the next start and gives the buyer their secret.
+
+Whoever runs the server can read every secret in its database.
+
+## The AI agent tool
+
+`apps/mcp` lets an AI agent search, preview and buy. The website doesn't use it.
+
+| Variable                | Default                 | Meaning                                                              |
+| ----------------------- | ----------------------- | -------------------------------------------------------------------- |
+| `INK402_API_URL`        | `http://localhost:4120` | The server to buy from                                               |
+| `INK402_AGENT_SECRET`   | none                    | Secret key of the agent's own wallet. Keep only small amounts in it. |
+| `INK402_MAX_PRICE_USDC` | `1.00`                  | The most one purchase may cost, tip included                         |
+| `INK402_MAX_TOTAL_USDC` | `5.00`                  | The most the tool may spend until it restarts                        |
+| `INK402_DOWNLOAD_DIR`   | `~/ink402-downloads`    | The only folder it saves to. It never replaces a file.               |
+
+Agent budgets in a shared vault contract are switched off. The contract in `contracts/budget-vault` let anyone freeze or misuse deposits, so nothing calls it anymore.
