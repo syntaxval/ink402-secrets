@@ -3,6 +3,8 @@ import { resolveRequestRpId } from "../lib/rp-id.js";
 import type { StellarTestnetRelayer } from "../stellar-testnet.js";
 import type { Ink402Store } from "../store.js";
 
+const RECOVERY_KEY = /^[0-9a-f]{64}$/;
+
 export function createPasskeyRouter(deps: {
   store: Ink402Store;
   relayer: StellarTestnetRelayer | null;
@@ -27,11 +29,21 @@ export function createPasskeyRouter(deps: {
     const body = (await c.req.json().catch(() => null)) as {
       credentialId?: unknown;
       publicKeyHex?: unknown;
+      recoveryKeyHex?: unknown;
     } | null;
 
     const credentialId = typeof body?.credentialId === "string" ? body.credentialId.trim() : "";
     const publicKeyHex = typeof body?.publicKeyHex === "string" ? body.publicKeyHex.trim() : "";
-    if (!credentialId || credentialId.length > 1024 || !/^04[0-9a-f]{128}$/i.test(publicKeyHex)) {
+    const recoveryKeyHex = typeof body?.recoveryKeyHex === "string" ? body.recoveryKeyHex : null;
+    if (recoveryKeyHex !== null && !RECOVERY_KEY.test(recoveryKeyHex)) {
+      return c.json({ error: "recoveryKeyHex must be a 32-byte Ed25519 public key" }, 400);
+    }
+    // A wallet can do without a passkey if its owner has 12 words.
+    const wordsOnly = recoveryKeyHex !== null && !credentialId && !publicKeyHex;
+    if (
+      !wordsOnly &&
+      (!credentialId || credentialId.length > 1024 || !/^04[0-9a-f]{128}$/i.test(publicKeyHex))
+    ) {
       return c.json(
         {
           error: "Valid credentialId and 65-byte uncompressed P-256 publicKeyHex (04...) required",
@@ -40,17 +52,21 @@ export function createPasskeyRouter(deps: {
       );
     }
 
+    if (recoveryKeyHex && (await store.findWalletByRecoveryKey(recoveryKeyHex))) {
+      return c.json({ error: "These 12 words already have a wallet" }, 409);
+    }
+
     try {
       const account = await relayer.deployPasskeyAccount({
-        credentialId,
-        publicKeyHex,
+        passkey: wordsOnly ? null : { credentialId, publicKeyHex },
+        recoveryKeyHex,
         creatorSlugs: seededSlugs,
         initialUsdc: "500.00",
       });
       await store.upsertUserProfile({
         walletAddress: account.contractId,
-        credentialId,
-        publicKeyHex,
+        ...(wordsOnly ? {} : { credentialId, publicKeyHex }),
+        recoveryKey: recoveryKeyHex,
       });
       return c.json({ ...account, rpId: resolveRequestRpId(c) }, 201);
     } catch (err) {
@@ -59,6 +75,15 @@ export function createPasskeyRouter(deps: {
         500,
       );
     }
+  });
+
+  /** Find a wallet with the public key from its owner's 12 words. */
+  router.get("/recovery/:key", async (c) => {
+    const key = c.req.param("key");
+    const contractId = RECOVERY_KEY.test(key) ? await store.findWalletByRecoveryKey(key) : null;
+    return contractId
+      ? c.json({ contractId })
+      : c.json({ error: "There is no wallet for these 12 words" }, 404);
   });
 
   router.get("/account/:contractId/signers", async (c) => {

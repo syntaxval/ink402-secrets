@@ -45,6 +45,7 @@ export interface UserProfileRecord {
   bio: string | null;
   credentialId: string | null;
   publicKeyHex: string | null;
+  recoveryKey: string | null;
   attestationMessage: string | null;
   attestationSignature: string | null;
   attestationStatus: AttestationStatus;
@@ -60,6 +61,7 @@ export interface UpsertUserProfileInput {
   bio?: string | null;
   credentialId?: string | null;
   publicKeyHex?: string | null;
+  recoveryKey?: string | null;
   attestationMessage?: string | null;
   attestationSignature?: string | null;
   attestationStatus?: AttestationStatus;
@@ -123,6 +125,7 @@ export interface Ink402Store {
   getUserProfileByHandle(handle: string): Promise<UserProfileRecord | null>;
   listAttestedProfiles(): Promise<Record<string, UserProfileRecord>>;
   upsertUserProfile(input: UpsertUserProfileInput): Promise<UserProfileRecord>;
+  findWalletByRecoveryKey(recoveryKey: string): Promise<string | null>;
   markProfileAnchored(walletAddress: string, anchorTxHash: string): Promise<void>;
   createSession(record: UserSessionRecord): Promise<void>;
   getSession(tokenHash: string): Promise<UserSessionRecord | null>;
@@ -298,6 +301,11 @@ export class MemoryStore implements Ink402Store {
     return out;
   }
 
+  async findWalletByRecoveryKey(recoveryKey: string) {
+    const profiles = [...this.profileMap.values()];
+    return profiles.find((profile) => profile.recoveryKey === recoveryKey)?.walletAddress ?? null;
+  }
+
   async upsertUserProfile(input: UpsertUserProfileInput) {
     const now = new Date().toISOString();
     const existing = this.profileMap.get(input.walletAddress);
@@ -311,6 +319,7 @@ export class MemoryStore implements Ink402Store {
         input.credentialId !== undefined ? input.credentialId : (existing?.credentialId ?? null),
       publicKeyHex:
         input.publicKeyHex !== undefined ? input.publicKeyHex : (existing?.publicKeyHex ?? null),
+      recoveryKey: input.recoveryKey ?? existing?.recoveryKey ?? null,
       attestationMessage:
         input.attestationMessage !== undefined
           ? input.attestationMessage
@@ -789,6 +798,7 @@ export class PostgresStore implements Ink402Store {
       bio: row.bio,
       credentialId: row.credentialId,
       publicKeyHex: row.publicKeyHex,
+      recoveryKey: row.recoveryKey,
       attestationMessage: row.attestationMessage,
       attestationSignature: row.attestationSignature,
       attestationStatus: (row.attestationStatus as AttestationStatus) ?? "unverified",
@@ -827,6 +837,14 @@ export class PostgresStore implements Ink402Store {
     return out;
   }
 
+  async findWalletByRecoveryKey(recoveryKey: string) {
+    const [row] = await this.db
+      .select({ wallet: userProfiles.walletAddress })
+      .from(userProfiles)
+      .where(eq(userProfiles.recoveryKey, recoveryKey));
+    return row?.wallet ?? null;
+  }
+
   async upsertUserProfile(input: UpsertUserProfileInput) {
     const existing = await this.getUserProfileByWallet(input.walletAddress);
     const now = new Date();
@@ -840,6 +858,7 @@ export class PostgresStore implements Ink402Store {
         input.credentialId !== undefined ? input.credentialId : (existing?.credentialId ?? null),
       publicKeyHex:
         input.publicKeyHex !== undefined ? input.publicKeyHex : (existing?.publicKeyHex ?? null),
+      recoveryKey: input.recoveryKey ?? existing?.recoveryKey ?? null,
       attestationMessage:
         input.attestationMessage !== undefined
           ? input.attestationMessage
@@ -865,6 +884,7 @@ export class PostgresStore implements Ink402Store {
           bio: nextValues.bio,
           credentialId: nextValues.credentialId,
           publicKeyHex: nextValues.publicKeyHex,
+          recoveryKey: nextValues.recoveryKey,
           attestationMessage: nextValues.attestationMessage,
           attestationSignature: nextValues.attestationSignature,
           attestationStatus: nextValues.attestationStatus,

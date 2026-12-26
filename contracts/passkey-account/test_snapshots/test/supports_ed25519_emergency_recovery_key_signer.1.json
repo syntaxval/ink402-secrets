@@ -113,7 +113,7 @@
                                     "symbol": "label"
                                   },
                                   "val": {
-                                    "string": "Primary Passkey"
+                                    "string": "passkey"
                                   }
                                 },
                                 {
@@ -211,7 +211,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 4095
       }
     ]
   },

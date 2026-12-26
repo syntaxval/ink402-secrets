@@ -43,6 +43,21 @@ The 10% is what keeps people's apps answering. It also gives someone who could l
 
 The last check is there because the server sends the answers, so that nobody needs XLM. A dishonest server could keep an answer, read it as the buyer, and let the money go back. It can do that once to each person before their page stops and says so. An earlier version prevented this by giving everyone a Stellar account of their own, but that cost about 23 cents per person. Whoever runs the website could also change its code, so this adds little to what visitors already have to trust. Someone who runs their own copy of the code can send answers without the server.
 
+## The 12 words
+
+Everyone who opens a wallet gets 12 words. The browser makes them, shows them once and never saves them or sends them to the server. The server gets only a public key.
+
+Two things come from the words:
+
+- **A key that signs payments.** The wallet contract accepts it next to the passkey, or instead of one. So a wallet also works on a computer that doesn't allow passkeys.
+- **A key that opens secrets.** Every secret's key can be worked out again from it, together with what is on Stellar. This key can't move money.
+
+Someone who loses everything types the words into any browser. They get back the wallet, the secrets they wrote and the ones they bought, and their page passes secrets on again. The scrambled texts still come from the server, so those have to be there.
+
+What stays in the browser is different for each kind of wallet. With a passkey, the browser keeps only the key that opens secrets. Without one it also keeps the key that signs payments, so anyone who can use that browser can spend the money.
+
+Whoever has the words has everything. Nobody can replace them.
+
 ## What we tried
 
 `apps/api/src/scripts/try-whisper.ts` runs all of this on testnet. It uses the same code as the web page.
@@ -61,7 +76,11 @@ The last check is there because the server sends the answers, so that nobody nee
 | The server makes up a buyer                              | Anna's page doesn't answer         |
 | The server shows another price or another text           | Carl's page doesn't pay            |
 | Too little time is left                                  | Ben's page doesn't answer          |
-| Seal and buy in a browser, with a software passkey       | Works, the key takes 7 to 17 s     |
+| Anna and the author lose their browsers                  | The words bring back both keys     |
+| Someone tries it with other words                        | They can't read it                 |
+| Seal and buy in a browser, with 12 words and no passkey  | Works, the key takes up to 26 s    |
+| The same with a software passkey                         | Works                              |
+| The passkey is lost right after paying                   | The words bring back the secret    |
 | Look for the texts in a copy of the server's database    | Only the scrambled texts are there |
 
 ## What it costs, and who pays
@@ -70,17 +89,18 @@ Stellar charges rent for everything it stores, and nearly all of the cost is tha
 
 | Step                           | Network cost on testnet | Fee   | Who pays                            |
 | ------------------------------ | ----------------------- | ----- | ----------------------------------- |
-| Opening a wallet               | about 0.033 XLM         | $0.02 | Its owner, with their first payment |
+| Opening a wallet               | 0.04 to 0.06 XLM        | $0.02 | Its owner, with their first payment |
 | Seal                           | about 0.04 XLM          | $0.02 | The author                          |
 | Ask, with the answer or refund | about 0.04 XLM          | $0.02 | The buyer                           |
 
-At $0.116 per XLM, the network costs are about half a cent each. The contract pays for 30 days of storage. The main network has the same prices but a minimum of 120 days, so it costs about 4 times as much there. The fees would then be about 3 cents to seal, 3 to ask and 2 to open a wallet. That is a calculation, not a measurement, and `NETWORK_COST` in `apps/api/src/whisper.ts` has to be measured again there.
+At $0.116 per XLM, the network costs are about half a cent each. The contract pays for 30 days of storage. The main network has the same prices but a minimum of 120 days, so it costs about 4 times as much there. The fees would then be about 3 cents to seal, 3 to ask and 4 to open a wallet. That is a calculation, not a measurement, and `NETWORK_COST` in `apps/api/src/whisper.ts` has to be measured again there.
 
 The server works out the fee from the current XLM price, adds 25% and rounds up to a full cent. The payer signs the exact fee. If the network wants more than the fee covers, the server refuses to send the transaction.
 
 What the operator still pays:
 
-- Deploying the contracts, once. That was about 8 XLM on testnet, mostly rent for the wallet code.
+- Deploying the wallet code and this contract, once. That was about 5 XLM on testnet.
+- Rent for the contracts' code. That was 12 XLM for 60 days, so about 70 cents a month. `pay-code-rent.ts` pays it, and has to run once a month. If nobody pays, nobody can use their wallet, buy or sell until someone does. This part has to be shared, because Stellar would otherwise charge all of it to one person. The part of the fees that is left over covers it from about 50 seals and purchases a month on testnet.
 - Wallets that are opened and never used, about half a cent each. The server limits how many it opens.
 - The machine it runs on. The 25% may cover some of that.
 - Changing the collected USDC into XLM now and then.
@@ -92,15 +112,16 @@ What the operator still pays:
 - **An author can seal nonsense.** The lock proves that the key fits, not that the secret is true or worth it.
 - **You still have to trust the website's code.** The server can't read secrets, but it sends the page that can. A dishonest server could send a changed page that copies the text. The code is public, so the answer is to publish a fingerprint of each release that anyone can compare. An AI agent that runs its own copy of the code doesn't have this problem.
 - **The operator can't check what is posted.** A buyer can report a secret by revealing its key. The server can then confirm that the reported text is the real one and hide the secret. Whether that is enough for a public launch is a question for a lawyer.
-- **Losing the key loses the secret.** Keys are saved in one browser. If the author clears it before the first sale, nobody can open the secret. A buyer who clears theirs has paid and can't read it any more. The recovery phrase brings back the wallet and its money, but not these keys yet. It could, if every key were made from one master key that the phrase unlocks.
+- **Losing the 12 words can lose everything.** If someone loses the words and also clears their browser, their secrets are gone. If they had no passkey, the money is gone too.
+- **A page only looks at the 100 newest secrets.** Someone who gets their wallet back doesn't see older ones on the test page yet.
 - **Purchases stay public.** Stellar shows which wallet bought which secret, and who passed it on.
 
 ## How the lock works, for reviewers
 
 It uses BLS12-381, which Stellar contracts support directly.
 
-- For a secret with the random ID `id`, the author picks a random number `s`. The lock is `V = s·G2`. The key is `K = s·H(id)`, a BLS signature on the ID. The text is encrypted with AES-256-GCM under a key derived from `K`.
-- A buyer picks a random `b` for each secret and publishes `B = b·G2` and `W = b·G1`.
+- For a secret with the random ID `id`, the author works out a number `s` from their 12 words and the ID. The lock is `V = s·G2`. The key is `K = s·H(id)`, a BLS signature on the ID. The text is encrypted with AES-256-GCM under a key derived from `K`.
+- A buyer works out a number `b` in the same way, different for each secret, and publishes `B = b·G2` and `W = b·G1`.
 - Whoever answers checks `e(W, G2) = e(G1, B)`, picks a random `r` and sends `P = K + r·W` and `R = r·G1`.
 - The contract accepts only if `e(P, G2) = e(H(id), V) · e(R, B)`. This holds only if `P - b·R` is exactly `K`.
 - The buyer computes `K = P - b·R`.
@@ -113,18 +134,19 @@ Open questions:
 
 - A page has to know the right contract. It takes the address from the server when it seals or buys, and keeps it. A dishonest server could name a false contract. The address should be part of the published page.
 - The hidden mark that identifies a leaked copy is added by the server today. The browser would have to add it instead, and a buyer could remove it.
+- The server opens the wallet, and finds it again from the public key. A dishonest server could name a wallet that it can also sign for. The page should check on Stellar who may sign.
 - Someone outside the project has to review the contract before real money goes through it.
 
 ## Order of work
 
 1. Done: the contract, sealing and reading in the browser, and answering while the page is open.
 2. Answering while the page is closed, and through the AI agent tool.
-3. A backup for the keys.
+3. Done: 12 words that bring back the wallet and every key.
 4. The card that shows who told you, and replacing the normal way of selling.
 
 ## Try it yourself
 
-Start the server once, then run:
+Set up the database and start the server once, as the README says. Then stop it and run:
 
 ```bash
 (cd contracts && stellar contract build)
@@ -132,6 +154,13 @@ pnpm --filter @ink402/api exec drizzle-kit push
 pnpm --filter @ink402/api exec tsx src/scripts/deploy-splitter.ts
 pnpm --filter @ink402/api exec tsx src/scripts/upload-passkey-wasm.ts
 pnpm --filter @ink402/api exec tsx src/scripts/deploy-whisper.ts
+pnpm --filter @ink402/api exec tsx src/scripts/pay-code-rent.ts
 ```
 
-Restart the server and open http://localhost:5273/whisper. Buying needs a second wallet, for example in another browser, while the first page stays open.
+Start the server again and open http://localhost:5273/whisper. Buying needs a second person. Open the same address in a private window, or in another browser, and keep both windows open. No passkey is needed.
+
+If `docker compose` isn't installed, this starts the same database:
+
+```bash
+docker run -d --name ink402-secrets-postgres -p 127.0.0.1:5532:5432 -e POSTGRES_USER=ink402 -e POSTGRES_PASSWORD=ink402_dev -e POSTGRES_DB=ink402 -v ink402-secrets_ink402_pgdata:/var/lib/postgresql/data postgres:17-alpine
+```

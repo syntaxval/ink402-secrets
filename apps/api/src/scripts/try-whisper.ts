@@ -1,7 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
-  createBuyerKeys,
+  buyerKeys,
   MIN_LEDGERS_TO_ANSWER,
   Person,
   sealText,
@@ -56,12 +57,18 @@ function createStorage() {
   };
 }
 
+const randomMaster = () => randomBytes(32).toString("hex");
+
 async function createPerson() {
   const response = await fetch(`${API}/api/demo/account`, { method: "POST" });
   const { secretKey, error } = (await response.json()) as { secretKey?: string; error?: string };
   if (!secretKey) throw new Error(error ?? "No test wallet");
   const keypair = Keypair.fromSecret(secretKey);
-  const wallet = { address: keypair.publicKey(), sign: signWithKeypair(keypair) };
+  const wallet = {
+    address: keypair.publicKey(),
+    sign: signWithKeypair(keypair),
+    master: randomMaster(),
+  };
   const storage = createStorage();
   return { wallet, storage, person: new Person(wallet, storage, API) };
 }
@@ -169,7 +176,11 @@ before = await balances();
 await ben.person.buy(listed, HOUR, FEES);
 const annaMemory = JSON.parse(anna.storage.getItem(`ink402_whisper_${anna.wallet.address}`) ?? "");
 const annaKey: string = annaMemory.known[id].key;
-const [benAsk, junk] = await Promise.all([contract.asked(id, ben.wallet.address), sealText("x")]);
+const [benAsk, junk, strangerKeys] = await Promise.all([
+  contract.asked(id, ben.wallet.address),
+  sealText("x", randomMaster(), contract.id),
+  buyerKeys(randomMaster(), contract.id, id),
+]);
 if (!benAsk) throw new Error("Ben's money isn't in the contract");
 async function tellBen(teller: string, parcel: { key: string; hint: string }) {
   const response = await fetch(`${API}/api/whisper/answers`, {
@@ -186,7 +197,7 @@ await refuses(
 );
 await refuses(
   "Anna can't send Ben something he can't open",
-  tellBen(anna.wallet.address, wrapFor(annaKey, createBuyerKeys())),
+  tellBen(anna.wallet.address, wrapFor(annaKey, strangerKeys)),
   /key is wrong/,
 );
 await refuses(
@@ -197,7 +208,7 @@ await refuses(
 await refuses(
   "a wrapped key only works for Ben",
   Promise.resolve().then(() =>
-    unwrap(id, junk.lock, wrapFor(annaKey, benAsk), createBuyerKeys().privateNumber),
+    unwrap(id, junk.lock, wrapFor(annaKey, benAsk), strangerKeys.privateNumber),
   ),
   /doesn't fit/,
 );
@@ -272,7 +283,26 @@ await refuses(
 );
 liar.close();
 
-const second = await until("Anna's answer", async () => (await anna.person.answerWaiting())[0]);
+// Anna loses her browser. She has only what comes from her 12 words.
+const annaAgain = new Person(anna.wallet, createStorage(), API);
+progress = await annaAgain.progress(id, contract.id);
+check(
+  "Anna gets the secret back in an empty browser",
+  progress.state === "known" && (await annaAgain.read(id)) === text,
+);
+const authorAgain = new Person(author.wallet, createStorage(), API);
+progress = await authorAgain.progress(id, contract.id);
+check(
+  "and so does the author",
+  progress.state === "known" && (await authorAgain.read(id)) === text,
+);
+for (const { wallet } of [anna, author]) {
+  const other = new Person({ ...wallet, master: randomMaster() }, createStorage(), API);
+  progress = await other.progress(id, contract.id);
+  check("but not with other words", progress.state === "elsewhere");
+}
+
+const second = await until("Anna's answer", async () => (await annaAgain.answerWaiting())[0]);
 check("Anna tells Ben, the author is offline", !second.error, second.error);
 progress = await ben.person.progress(id, contract.id);
 check(

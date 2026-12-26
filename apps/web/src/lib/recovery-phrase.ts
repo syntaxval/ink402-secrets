@@ -71,6 +71,28 @@ export async function deriveKeypairFromRecoveryPhrase(
   };
 }
 
+/**
+ * The key that opens someone's secrets, 32 bytes in hex. It is separate from the key that signs
+ * payments, so a browser can keep this one without being able to spend money.
+ */
+export async function deriveSecretsKey(phrase: string): Promise<string> {
+  const normalized = normalizeRecoveryPhrase(phrase);
+  if (!validateMnemonic(normalized, wordlist)) {
+    throw new Error("Invalid 12-word recovery phrase (check spelling and word order).");
+  }
+  const seed = await mnemonicToSeed(normalized);
+  const material = await crypto.subtle.importKey("raw", seed as BufferSource, "HKDF", false, [
+    "deriveBits",
+  ]);
+  const info = new TextEncoder().encode("ink402 whisper secrets v1");
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info },
+    material,
+    256,
+  );
+  return Buffer.from(bits).toString("hex");
+}
+
 export type ResolvedRecoveryInput =
   | { kind: "phrase"; publicKey: string; secretKey: string }
   | { kind: "secret_key"; publicKey: string; secretKey: string };

@@ -386,7 +386,13 @@ fn opens(
 }
 
 fn money(env: &Env) -> token::Client<'_> {
-    env.storage().instance().extend_ttl(KEEP_FOR / 2, KEEP_FOR);
+    // Only the contract's own storage. The server's operator pays for the code, because it would
+    // cost one person much more than their fee.
+    env.deployer().extend_ttl_for_contract_instance(
+        env.current_contract_address(),
+        KEEP_FOR / 2,
+        KEEP_FOR,
+    );
     let token = env.storage().instance().get(&DataKey::Token).unwrap();
     token::Client::new(env, &token)
 }

@@ -130,12 +130,18 @@ export const userProfiles = pgTable(
     attestationSignature: text("attestation_signature"),
     attestationStatus: text("attestation_status").default("unverified").notNull(),
     anchorTxHash: text("anchor_tx_hash"),
+    /** The public key from the owner's 12 words. It finds the wallet again. */
+    recoveryKey: text("recovery_key"),
     /** True once the owner has paid back what opening this wallet cost. */
     openingPaid: boolean("opening_paid").default(false).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [uniqueIndex("user_profiles_handle_uidx").on(table.handle)],
+  (table) => [
+    uniqueIndex("user_profiles_handle_uidx").on(table.handle),
+    // One wallet per key, so nobody can put their own wallet in the place of someone else's.
+    uniqueIndex("user_profiles_recovery_key_uidx").on(table.recoveryKey),
+  ],
 );
 
 export const userSessions = pgTable(

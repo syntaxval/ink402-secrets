@@ -1,4 +1,4 @@
-import { xdr } from "@stellar/stellar-sdk";
+import { StrKey, xdr } from "@stellar/stellar-sdk";
 
 /** Encode a passkey signature the way the PasskeyAccount contract expects it. */
 export function buildWebAuthnSignatureScVal(webauthn: {
@@ -53,4 +53,33 @@ export function buildWebAuthnSignatureScVal(webauthn: {
       val: xdr.ScVal.scvBytes(sigBytes),
     }),
   ]);
+}
+
+/** Encode a signature made with the key from someone's 12 words. */
+export function buildEd25519SignatureScVal(ed25519: {
+  signerId: string;
+  signatureBase64: string;
+}): xdr.ScVal {
+  const sigBytes = Buffer.from(ed25519.signatureBase64, "base64");
+  if (sigBytes.length !== 64) {
+    throw new Error(`Expected 64-byte Ed25519 signature, got ${sigBytes.length}`);
+  }
+  // PasskeyAccount v2: AccountSignature::Ed25519(Ed25519SigData)
+  // Map keys MUST be sorted alphabetically: signature, signer_id
+  const sigMap = xdr.ScVal.scvMap([
+    new xdr.ScMapEntry({
+      key: xdr.ScVal.scvSymbol("signature"),
+      val: xdr.ScVal.scvBytes(sigBytes),
+    }),
+    new xdr.ScMapEntry({
+      key: xdr.ScVal.scvSymbol("signer_id"),
+      val: xdr.ScVal.scvBytes(Buffer.from(ed25519.signerId, "utf8")),
+    }),
+  ]);
+  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Ed25519"), sigMap]);
+}
+
+/** The name a recovery key has inside the wallet contract. */
+export function recoverySignerId(publicKey: Uint8Array): string {
+  return `recovery-${StrKey.encodeEd25519PublicKey(Buffer.from(publicKey)).slice(-8).toLowerCase()}`;
 }

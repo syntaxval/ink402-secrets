@@ -44,6 +44,29 @@ function randomNumber(): bigint {
   return bls12_381.G1.normPrivateKeyToScalar(bls12_381.utils.randomPrivateKey());
 }
 
+/**
+ * A secret number that belongs to one secret. It always comes out the same for the same person, so
+ * someone who lost their device can work out every key again from their 12 words.
+ */
+async function ownNumber(master: string, purpose: "seal" | "ask", contractId: string, id: string) {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    hexToBytes(master) as BufferSource,
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const info = new TextEncoder().encode(`ink402 whisper ${purpose} v1 ${contractId}`);
+  // 48 bytes are enough to make the remainder below as good as random.
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: hexToBytes(id) as BufferSource, info },
+    material,
+    48 * 8,
+  );
+  const order = bls12_381.fields.Fr.ORDER;
+  return (BigInt(`0x${bytesToHex(new Uint8Array(bits))}`) % (order - 1n)) + 1n;
+}
+
 /** Refuses points that aren't on the curve, and the zero point, which would hide nothing. */
 function readG1(value: string): G1Point {
   const point = G1.fromHex(value);
@@ -98,9 +121,13 @@ export async function sha256(value: string): Promise<string> {
 }
 
 /** Scramble a secret and make its lock. */
-export async function sealText(text: string): Promise<SealedSecret> {
+export async function sealText(
+  text: string,
+  master: string,
+  contractId: string,
+): Promise<SealedSecret> {
   const id = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
-  const s = randomNumber();
+  const s = await ownNumber(master, "seal", contractId, id);
   const key = hex(pointFor(id).multiply(s));
 
   const body = new TextEncoder().encode(text);
@@ -113,6 +140,13 @@ export async function sealText(text: string): Promise<SealedSecret> {
   return { id, key, lock: hex(G2.BASE.multiply(s)), box, textHash: await sha256(box) };
 }
 
+/** The author's key, worked out again. */
+export async function authorKey(master: string, contractId: string, id: string, lock: string) {
+  const s = await ownNumber(master, "seal", contractId, id);
+  if (hex(G2.BASE.multiply(s)) !== lock) throw new Error("This key doesn't fit the lock");
+  return hex(pointFor(id).multiply(s));
+}
+
 export async function openText(id: string, key: string, box: string): Promise<string> {
   const padded = new Uint8Array(
     await crypto.subtle.decrypt(cipher, await textKey(id, key), hexToBytes(box) as BufferSource),
@@ -121,9 +155,13 @@ export async function openText(id: string, key: string, box: string): Promise<st
   return new TextDecoder().decode(padded.subarray(LENGTH_BYTES, LENGTH_BYTES + length));
 }
 
-/** New keys for every purchase, so two purchases can't be linked by them. */
-export function createBuyerKeys(): BuyerKeys {
-  const b = randomNumber();
+/** Different keys for every secret, so nobody can link two purchases by them. */
+export async function buyerKeys(
+  master: string,
+  contractId: string,
+  id: string,
+): Promise<BuyerKeys> {
+  const b = await ownNumber(master, "ask", contractId, id);
   return {
     privateNumber: b.toString(16).padStart(64, "0"),
     checkKey: hex(G2.BASE.multiply(b)),

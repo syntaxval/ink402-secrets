@@ -150,6 +150,7 @@ export function createApp(options: CreateAppOptions = {}) {
   const limitFaucet = limitRequests({ max: 5, windowMs: HOUR, totalMax: 200 });
   app.on("POST", "/api/demo/account", limitFaucet);
   app.on("POST", "/api/passkey/account", limitFaucet);
+  app.on("GET", "/api/passkey/recovery/*", limitRequests({ max: 30, windowMs: MINUTE }));
   app.on("POST", "/api/ledger/*", limitRequests({ max: 10, windowMs: HOUR, totalMax: 200 }));
   app.on(
     "POST",

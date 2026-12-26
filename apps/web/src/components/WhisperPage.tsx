@@ -1,10 +1,15 @@
 import { atomicUnitsToUsdc, SECRET_LIMITS, usdcToAtomicUnits } from "@ink402/shared";
-import { buildWebAuthnSignatureScVal, PasskeySigner } from "@ink402/signers";
-import { type Fees, type ListedSecret, Person, type Progress } from "@ink402/whisper";
+import type { Fees, ListedSecret, Person, Progress } from "@ink402/whisper";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
-import { hydrateWalletState, STORAGE_KEYS } from "../lib/wallet-storage.js";
-import { type PasskeyWalletState, provisionPasskeyWallet } from "../lib/x402-client.js";
+import {
+  createPerson,
+  removeWallet,
+  savedWallet,
+  type WhisperWallet,
+} from "../lib/whisper-wallet.js";
+import { WhisperStart } from "./WhisperStart.js";
+import { button, field, Problem, quietButton } from "./whisper-ui.js";
 
 /** How long a buyer's money waits for an answer, in ledgers of about 5 seconds. */
 const WAITING_TIMES = [
@@ -13,32 +18,10 @@ const WAITING_TIMES = [
   { label: "1 day", ledgers: 17_280 },
 ];
 
-const field = "w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100";
-const button =
-  "rounded-lg bg-amber-400 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-50";
-
-function createPerson(wallet: PasskeyWalletState): Person {
-  const signer = new PasskeySigner(wallet.contractId, wallet.credentialId);
-  return new Person(
-    {
-      address: wallet.contractId,
-      sign: async (hashHex) =>
-        buildWebAuthnSignatureScVal(await signer.signSorobanAuthHash(hashHex, wallet.rpId)),
-    },
-    window.localStorage,
-  );
-}
-
 export default function WhisperPage() {
-  const [wallet, setWallet] = useState(() => hydrateWalletState().passkeyWallet);
+  const queryClient = useQueryClient();
+  const [wallet, setWallet] = useState(savedWallet);
   const person = useMemo(() => (wallet ? createPerson(wallet) : null), [wallet]);
-  const createWallet = useMutation({
-    mutationFn: () => provisionPasskeyWallet(),
-    onSuccess: (created) => {
-      window.localStorage.setItem(STORAGE_KEYS.passkeyWallet, JSON.stringify(created));
-      setWallet(created);
-    },
-  });
 
   return (
     <main className="min-h-screen bg-slate-950 px-4 py-10 text-slate-300">
@@ -50,23 +33,55 @@ export default function WhisperPage() {
             is test money.
           </p>
         </header>
-        {person ? (
-          <Secrets person={person} />
+        {wallet && person ? (
+          <>
+            <Secrets person={person} />
+            <RemoveWallet
+              wallet={wallet}
+              onRemoved={() => {
+                setWallet(null);
+                queryClient.removeQueries({ queryKey: ["whisper"] });
+              }}
+            />
+          </>
         ) : (
-          <section className="flex flex-col items-start gap-3">
-            <button
-              type="button"
-              className={button}
-              disabled={createWallet.isPending}
-              onClick={() => createWallet.mutate()}
-            >
-              {createWallet.isPending ? "Creating your wallet" : "Create a test wallet"}
-            </button>
-            <Problem error={createWallet.error} />
-          </section>
+          <WhisperStart onWallet={setWallet} />
         )}
       </div>
     </main>
+  );
+}
+
+function RemoveWallet({ wallet, onRemoved }: { wallet: WhisperWallet; onRemoved: () => void }) {
+  const [isAsking, setIsAsking] = useState(false);
+  if (!isAsking) {
+    return (
+      <button type="button" className="self-start underline" onClick={() => setIsAsking(true)}>
+        Remove this wallet from this browser
+      </button>
+    );
+  }
+  return (
+    <section className="flex flex-col items-start gap-3">
+      <p>
+        Do you have your 12 words? Without them, you lose this wallet, its money and its secrets.
+      </p>
+      <div className="flex gap-3">
+        <button
+          type="button"
+          className={button}
+          onClick={() => {
+            removeWallet(wallet);
+            onRemoved();
+          }}
+        >
+          I have them, remove it
+        </button>
+        <button type="button" className={quietButton} onClick={() => setIsAsking(false)}>
+          Keep it
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -297,7 +312,7 @@ function describe(progress: Progress): string {
     case "overdue":
       return "Nobody answered in time. Your money is on its way back.";
     case "elsewhere":
-      return "You know this secret, but its key is on another device.";
+      return "This wallet knows this secret, but it was opened with other words.";
     case "known":
       if (progress.number === 0) return "You wrote this.";
       return `You are the ${ordinal(progress.number)} person to know. You heard it from ${
@@ -315,12 +330,4 @@ function ordinal(value: number): string {
   const ending = { one: "st", two: "nd", few: "rd" } as Record<string, string>;
   const rule = new Intl.PluralRules("en", { type: "ordinal" }).select(value);
   return `${value}${ending[rule] ?? "th"}`;
-}
-
-function Problem({ error }: { error: Error | null }) {
-  return error ? (
-    <p role="alert" className="text-sm text-rose-400">
-      {error.message}
-    </p>
-  ) : null;
 }

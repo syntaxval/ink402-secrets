@@ -144,34 +144,59 @@ fn load_signers(env: &Env) -> Map<Bytes, SignerRecord> {
         .unwrap_or_else(|| Map::new(env))
 }
 
+/// Pay for this wallet's own storage. The code is shared by every wallet, and whoever runs the
+/// server pays for that. `instance().extend_ttl` would charge a wallet for the code too.
+fn keep_alive(env: &Env) {
+    env.deployer().extend_ttl_for_contract_instance(
+        env.current_contract_address(),
+        INSTANCE_TTL_THRESHOLD,
+        INSTANCE_TTL_BUMP,
+    );
+}
+
+fn insert_signer(env: &Env, signers: &mut Map<Bytes, SignerRecord>, record: SignerRecord) {
+    if record.signer_id.is_empty() {
+        panic_with_error!(env, AccountError::EmptySignerId);
+    }
+    if let SignerKey::WebAuthn(ref public_key) = record.key {
+        if public_key.get(0) != Some(0x04) {
+            panic_with_error!(env, AccountError::InvalidPublicKey);
+        }
+    }
+    if signers.contains_key(record.signer_id.clone()) {
+        panic_with_error!(env, AccountError::SignerAlreadyExists);
+    }
+    if signers.len() >= MAX_SIGNERS {
+        panic_with_error!(env, AccountError::TooManySigners);
+    }
+    signers.set(record.signer_id.clone(), record);
+}
+
 #[contract]
 pub struct PasskeyAccount;
 
 #[contractimpl]
 impl PasskeyAccount {
-    /// Initialize smart account with its primary 65-byte uncompressed secp256r1 WebAuthn passkey.
-    pub fn __constructor(env: Env, public_key: BytesN<65>, credential_id: Bytes) {
-        if credential_id.is_empty() {
-            panic_with_error!(&env, AccountError::EmptySignerId);
+    /// Open the wallet with everyone who may sign for it: a passkey, a recovery key, or both.
+    pub fn __constructor(env: Env, signers: Vec<SignerRecord>) {
+        if signers.is_empty() {
+            panic_with_error!(&env, AccountError::SignerNotFound);
         }
-        if public_key.get(0) != Some(0x04) {
-            panic_with_error!(&env, AccountError::InvalidPublicKey);
+        let mut saved = Map::new(&env);
+        let mut primary: Option<Bytes> = None;
+        for record in signers.iter() {
+            if primary.is_none() && matches!(record.key, SignerKey::WebAuthn(_)) {
+                primary = Some(record.signer_id.clone());
+            }
+            insert_signer(&env, &mut saved, record);
         }
-
-        let mut signers = Map::<Bytes, SignerRecord>::new(&env);
-        signers.set(
-            credential_id.clone(),
-            SignerRecord {
-                signer_id: credential_id.clone(),
-                key: SignerKey::WebAuthn(public_key),
-                label: String::from_str(&env, "Primary Passkey"),
-            },
-        );
 
         let storage = env.storage().instance();
-        storage.set(&DataKey::Signers, &signers);
-        storage.set(&DataKey::PrimaryCredentialId, &credential_id);
-        storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_BUMP);
+        storage.set(&DataKey::Signers, &saved);
+        if let Some(id) = primary {
+            storage.set(&DataKey::PrimaryCredentialId, &id);
+        }
+        keep_alive(&env);
     }
 
     /// Add a new WebAuthn passkey (e.g. phone, YubiKey) or Ed25519 Emergency Recovery Key.
@@ -179,35 +204,17 @@ impl PasskeyAccount {
     pub fn add_signer(env: Env, signer_id: Bytes, key: SignerKey, label: String) {
         env.current_contract_address().require_auth();
 
-        if signer_id.is_empty() {
-            panic_with_error!(&env, AccountError::EmptySignerId);
-        }
-        if let SignerKey::WebAuthn(ref pubkey) = key {
-            if pubkey.get(0) != Some(0x04) {
-                panic_with_error!(&env, AccountError::InvalidPublicKey);
-            }
-        }
-
         let mut signers = load_signers(&env);
-        if signers.contains_key(signer_id.clone()) {
-            panic_with_error!(&env, AccountError::SignerAlreadyExists);
-        }
-        if signers.len() >= MAX_SIGNERS {
-            panic_with_error!(&env, AccountError::TooManySigners);
-        }
-
-        signers.set(
-            signer_id.clone(),
-            SignerRecord {
-                signer_id,
-                key,
-                label,
-            },
-        );
+        let record = SignerRecord {
+            signer_id,
+            key,
+            label,
+        };
+        insert_signer(&env, &mut signers, record);
 
         let storage = env.storage().instance();
         storage.set(&DataKey::Signers, &signers);
-        storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_BUMP);
+        keep_alive(&env);
     }
 
     /// Revoke a lost or compromised device passkey / recovery key.
@@ -245,7 +252,7 @@ impl PasskeyAccount {
             }
         }
 
-        storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_BUMP);
+        keep_alive(&env);
     }
 
     /// Return all registered signers (devices + recovery keys) on this smart account.
@@ -376,9 +383,7 @@ impl CustomAccountInterface for PasskeyAccount {
             }
         }
 
-        env.storage()
-            .instance()
-            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_BUMP);
+        keep_alive(&env);
         Ok(())
     }
 }

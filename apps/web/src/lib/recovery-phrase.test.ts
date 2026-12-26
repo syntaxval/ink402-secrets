@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   deriveKeypairFromRecoveryPhrase,
+  deriveSecretsKey,
   generateRecoveryPhrase,
   isValidRecoveryPhrase,
   resolveRecoveryInput,
@@ -31,5 +32,17 @@ describe("BIP-39 / SEP-0005 Recovery Phrase", () => {
   it("rejects invalid phrases and keys", async () => {
     expect(isValidRecoveryPhrase("not a real recovery phrase at all")).toBe(false);
     expect(await resolveRecoveryInput("invalid input")).toBeNull();
+  });
+
+  it("always works out the same key for secrets", async () => {
+    // If this value ever changes, nobody can open their old secrets any more.
+    const phrase = `${"abandon ".repeat(11)}about`;
+    expect(await deriveSecretsKey(phrase)).toBe(
+      "d431f9bfadc0e4afbeaae941788b0de136f91d7871cdc381e9ec32d87db4fff7",
+    );
+    expect(await deriveSecretsKey(`  ${phrase.toUpperCase()} `)).toBe(
+      "d431f9bfadc0e4afbeaae941788b0de136f91d7871cdc381e9ec32d87db4fff7",
+    );
+    await expect(deriveSecretsKey("abandon about")).rejects.toThrow("Invalid");
   });
 });

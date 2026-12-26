@@ -57,8 +57,15 @@ fn build_webauthn_sig(
 fn setup_account(env: &Env) -> (SigningKey, Address) {
     let (signing_key, pub_bytes) = make_p256_key(0x42);
     let public_key = BytesN::from_array(env, &pub_bytes);
-    let credential_id = Bytes::from_slice(env, b"cred-mac-001");
-    let contract_id = env.register(PasskeyAccount, (public_key, credential_id));
+    let signers = soroban_sdk::vec![
+        env,
+        SignerRecord {
+            signer_id: Bytes::from_slice(env, b"cred-mac-001"),
+            key: SignerKey::WebAuthn(public_key),
+            label: String::from_str(env, "passkey"),
+        }
+    ];
+    let contract_id = env.register(PasskeyAccount, (signers,));
 
     (signing_key, contract_id)
 }
@@ -68,7 +75,9 @@ fn verifies_valid_webauthn_secp256r1_signature() {
     let env = Env::default();
     let (signing_key, contract_id) = setup_account(&env);
 
-    let payload = env.crypto().sha256(&Bytes::from_slice(&env, b"auth-entry-1"));
+    let payload = env
+        .crypto()
+        .sha256(&Bytes::from_slice(&env, b"auth-entry-1"));
     let sig = build_webauthn_sig(&env, &signing_key, b"cred-mac-001", &payload, 0x05);
     let contexts = Vec::<Context>::new(&env);
 
@@ -83,7 +92,9 @@ fn rejects_missing_user_present_flag() {
     let env = Env::default();
     let (signing_key, contract_id) = setup_account(&env);
 
-    let payload = env.crypto().sha256(&Bytes::from_slice(&env, b"auth-entry-1"));
+    let payload = env
+        .crypto()
+        .sha256(&Bytes::from_slice(&env, b"auth-entry-1"));
     let sig = build_webauthn_sig(&env, &signing_key, b"cred-mac-001", &payload, 0x00);
     let contexts = Vec::<Context>::new(&env);
 
@@ -98,8 +109,12 @@ fn rejects_mismatched_challenge_payload() {
     let env = Env::default();
     let (signing_key, contract_id) = setup_account(&env);
 
-    let signed_payload = env.crypto().sha256(&Bytes::from_slice(&env, b"auth-entry-a"));
-    let other_payload = env.crypto().sha256(&Bytes::from_slice(&env, b"auth-entry-b"));
+    let signed_payload = env
+        .crypto()
+        .sha256(&Bytes::from_slice(&env, b"auth-entry-a"));
+    let other_payload = env
+        .crypto()
+        .sha256(&Bytes::from_slice(&env, b"auth-entry-b"));
     let sig = build_webauthn_sig(&env, &signing_key, b"cred-mac-001", &signed_payload, 0x05);
     let contexts = Vec::<Context>::new(&env);
 
@@ -131,7 +146,9 @@ fn supports_adding_and_revoking_multiple_device_passkeys() {
     assert_eq!(client.list_signers().len(), 2);
 
     // Both Mac and iPhone can independently authorize transactions
-    let payload = env.crypto().sha256(&Bytes::from_slice(&env, b"unlock-drop-42"));
+    let payload = env
+        .crypto()
+        .sha256(&Bytes::from_slice(&env, b"unlock-drop-42"));
     let mac_sig = build_webauthn_sig(&env, &mac_key, b"cred-mac-001", &payload, 0x05);
     let phone_sig = build_webauthn_sig(&env, &phone_key, b"cred-iphone-002", &payload, 0x05);
 
@@ -187,7 +204,9 @@ fn supports_ed25519_emergency_recovery_key_signer() {
         &String::from_str(&env, "Emergency Recovery Card"),
     );
 
-    let payload = env.crypto().sha256(&Bytes::from_slice(&env, b"recover-wallet"));
+    let payload = env
+        .crypto()
+        .sha256(&Bytes::from_slice(&env, b"recover-wallet"));
     let raw_sig = recovery_signing_key.sign(&payload.to_array()).to_bytes();
     let sig = AccountSignature::Ed25519(Ed25519SigData {
         signer_id: recovery_id,
@@ -198,4 +217,48 @@ fn supports_ed25519_emergency_recovery_key_signer() {
         PasskeyAccount::__check_auth(env.clone(), payload, sig, Vec::new(&env))
     });
     assert_eq!(res, Ok(()));
+}
+
+#[test]
+fn opens_with_a_recovery_key_and_no_passkey() {
+    let env = Env::default();
+    let words_key = Ed25519SigningKey::from_bytes(&[0x55u8; 32]);
+    let signer_id = Bytes::from_slice(&env, b"recovery-words");
+    let public_key = BytesN::from_array(&env, &words_key.verifying_key().to_bytes());
+    let signers = soroban_sdk::vec![
+        &env,
+        SignerRecord {
+            signer_id: signer_id.clone(),
+            key: SignerKey::Ed25519(public_key),
+            label: String::from_str(&env, "recovery"),
+        }
+    ];
+    let contract_id = env.register(PasskeyAccount, (signers,));
+    assert_eq!(
+        PasskeyAccountClient::new(&env, &contract_id).signer_count(),
+        1
+    );
+
+    let check = |key: &Ed25519SigningKey| {
+        let payload = env.crypto().sha256(&Bytes::from_slice(&env, b"pay"));
+        let signature = BytesN::from_array(&env, &key.sign(&payload.to_array()).to_bytes());
+        let sig = AccountSignature::Ed25519(Ed25519SigData {
+            signer_id: signer_id.clone(),
+            signature,
+        });
+        env.as_contract(&contract_id, || {
+            PasskeyAccount::__check_auth(env.clone(), payload, sig, Vec::new(&env))
+        })
+    };
+    assert_eq!(check(&words_key), Ok(()));
+    let stranger = Ed25519SigningKey::from_bytes(&[0x56u8; 32]);
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&stranger)));
+    assert!(refused.is_err());
+}
+
+#[test]
+#[should_panic]
+fn refuses_a_wallet_that_nobody_can_open() {
+    let env = Env::default();
+    env.register(PasskeyAccount, (Vec::<SignerRecord>::new(&env),));
 }

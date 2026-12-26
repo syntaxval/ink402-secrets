@@ -6,7 +6,11 @@ import {
   STELLAR_NETWORKS,
   usdcToAtomicUnits,
 } from "@ink402/shared";
-import { buildWebAuthnSignatureScVal } from "@ink402/signers";
+import {
+  buildEd25519SignatureScVal,
+  buildWebAuthnSignatureScVal,
+  recoverySignerId,
+} from "@ink402/signers";
 import {
   Address,
   Asset,
@@ -125,33 +129,26 @@ export interface PasskeyManagementChallengeResult {
   rpId: string;
 }
 
-function buildEd25519SignatureScVal(ed25519: {
-  signerId: string;
-  signatureBase64: string;
-}): xdr.ScVal {
-  const sigBytes = Buffer.from(ed25519.signatureBase64, "base64");
-  if (sigBytes.length !== 64) {
-    throw new Error(`Expected 64-byte Ed25519 signature, got ${sigBytes.length}`);
-  }
-  // PasskeyAccount v2: AccountSignature::Ed25519(Ed25519SigData)
-  // Map keys MUST be sorted alphabetically: signature, signer_id
-  const sigMap = xdr.ScVal.scvMap([
-    new xdr.ScMapEntry({
-      key: xdr.ScVal.scvSymbol("signature"),
-      val: xdr.ScVal.scvBytes(sigBytes),
-    }),
-    new xdr.ScMapEntry({
-      key: xdr.ScVal.scvSymbol("signer_id"),
-      val: xdr.ScVal.scvBytes(Buffer.from(ed25519.signerId, "utf8")),
-    }),
+/** One entry of the wallet contract's `SignerRecord` list. Its fields must be in this order. */
+function signerRecord(
+  id: string,
+  kind: "WebAuthn" | "Ed25519",
+  publicKey: Buffer,
+  label: string,
+): xdr.ScVal {
+  const field = (name: string, val: xdr.ScVal) =>
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(name), val });
+  return xdr.ScVal.scvMap([
+    field("key", xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(kind), xdr.ScVal.scvBytes(publicKey)])),
+    field("label", nativeToScVal(label, { type: "string" })),
+    field("signer_id", xdr.ScVal.scvBytes(Buffer.from(id, "utf8"))),
   ]);
-  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Ed25519"), sigMap]);
 }
 
 export interface PasskeyAccountResult {
   contractId: string;
   explorerUrl: string;
-  credentialId: string;
+  credentialId: string | null;
   balanceUsdc: string;
   deployTxHash: string;
   deployExplorerUrl: string;
@@ -787,8 +784,9 @@ export class StellarTestnetRelayer {
    * and mint initial Testnet USDC directly to its C... contract address (0 XLM needed!).
    */
   async deployPasskeyAccount(params: {
-    credentialId: string;
-    publicKeyHex: string;
+    passkey: { credentialId: string; publicKeyHex: string } | null;
+    /** The Ed25519 key from the owner's 12 words. */
+    recoveryKeyHex: string | null;
     creatorSlugs: string[];
     initialUsdc?: string;
   }): Promise<PasskeyAccountResult> {
@@ -797,25 +795,32 @@ export class StellarTestnetRelayer {
       throw new Error("PasskeyAccount WASM hash is not configured. Run upload-passkey-wasm.ts.");
     }
 
-    const pubKeyBytes = Buffer.from(params.publicKeyHex, "hex");
-    if (pubKeyBytes.length !== 65 || pubKeyBytes[0] !== 0x04) {
-      throw new Error("Expected 65-byte uncompressed secp256r1 public key (0x04 || x || y)");
+    const { passkey, recoveryKeyHex } = params;
+    const signers: xdr.ScVal[] = [];
+    if (passkey) {
+      const publicKey = Buffer.from(passkey.publicKeyHex, "hex");
+      if (publicKey.length !== 65 || publicKey[0] !== 0x04) {
+        throw new Error("Expected 65-byte uncompressed secp256r1 public key (0x04 || x || y)");
+      }
+      signers.push(signerRecord(passkey.credentialId, "WebAuthn", publicKey, "passkey"));
+    }
+    if (recoveryKeyHex) {
+      const publicKey = Buffer.from(recoveryKeyHex, "hex");
+      signers.push(signerRecord(recoverySignerId(publicKey), "Ed25519", publicKey, "recovery"));
     }
 
     const relayerPub = init.relayerKeypair.publicKey();
-    // The key is part of the address, so nobody can take a buyer's address with another key.
-    const salt = createHash("sha256").update(params.credentialId).update(pubKeyBytes).digest();
+    // The keys are part of the address, so nobody can take someone's address with other keys.
+    const signerList = xdr.ScVal.scvVec(signers);
+    const salt = createHash("sha256").update(signerList.toXDR()).digest();
 
-    // 1. Deploy PasskeyAccount instance with constructor(public_key, credential_id)
+    // 1. Deploy PasskeyAccount instance with everyone who may sign for it
     const deployResult = await this.callAsRelayer(
       Operation.createCustomContract({
         address: Address.fromString(relayerPub),
         wasmHash: Buffer.from(init.passkeyWasmHash, "hex"),
         salt,
-        constructorArgs: [
-          nativeToScVal(pubKeyBytes, { type: "bytes" }),
-          nativeToScVal(Buffer.from(params.credentialId, "utf8"), { type: "bytes" }),
-        ],
+        constructorArgs: [signerList],
       }),
       MAX_ACCOUNT_FEE,
     );
@@ -840,7 +845,7 @@ export class StellarTestnetRelayer {
     return {
       contractId,
       explorerUrl: getStellarExplorerContractUrl(STELLAR_NETWORKS.testnet, contractId),
-      credentialId: params.credentialId,
+      credentialId: passkey?.credentialId ?? null,
       balanceUsdc: initialUsdc,
       deployTxHash: deployResult.txHash,
       deployExplorerUrl: getStellarExplorerTxUrl(STELLAR_NETWORKS.testnet, deployResult.txHash),

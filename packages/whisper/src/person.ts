@@ -1,11 +1,12 @@
 import { type HelperFee, type SignHash, WhisperContract } from "./contract.js";
 import {
-  type BuyerKeys,
-  createBuyerKeys,
+  authorKey,
+  buyerKeys,
   openText,
   sealText,
   sha256,
   unwrap,
+  type WrappedKey,
   wrapFor,
 } from "./lock.js";
 
@@ -15,6 +16,8 @@ export const MIN_LEDGERS_TO_ANSWER = 24;
 export interface Wallet {
   address: string;
   sign: SignHash;
+  /** 32 bytes in hex. Every key for every secret comes from it. In the app it comes from the 12 words. */
+  master: string;
 }
 
 /** `localStorage` in a browser. */
@@ -46,21 +49,12 @@ export interface WaitingBuyer {
   buyer: string;
 }
 
+/** Saved to be quick. If it is lost, `recall` works it out again. */
 interface Known {
   id: string;
   contractId: string;
-  title: string;
   key: string;
   box: string;
-}
-
-interface Bought {
-  id: string;
-  contractId: string;
-  title: string;
-  lock: string;
-  box: string;
-  keys: BuyerKeys;
 }
 
 /** An answer the server took but that wasn't on Stellar yet when we last looked. */
@@ -71,7 +65,6 @@ interface Handed extends WaitingBuyer {
 
 interface Memory {
   known: Record<string, Known>;
-  bought: Record<string, Bought>;
   handed: Handed | null;
 }
 
@@ -105,7 +98,7 @@ export class Person {
   async seal(title: string, text: string, price: bigint, fees: Fees): Promise<string> {
     const { contractId } = await this.list();
     if (!contractId) throw new Error("The whisper contract isn't deployed yet");
-    const sealed = await sealText(text);
+    const sealed = await sealText(text, this.wallet.master, contractId);
     const authorization = await new WhisperContract(contractId).signSeal(
       this.wallet.address,
       this.wallet.sign,
@@ -113,10 +106,9 @@ export class Person {
       price,
       feeFor(fees, "seal"),
     );
-    // Save the key first. If this page closes now, nobody else has it.
     const { id, key, box } = sealed;
     this.remember((memory) => {
-      memory.known[id] = { id, contractId, title, key, box };
+      memory.known[id] = { id, contractId, key, box };
     });
     await this.api("POST", "/api/whisper/secrets", {
       author: this.wallet.address,
@@ -129,29 +121,19 @@ export class Person {
 
   /** Pay for a secret. The money waits in the contract until someone passes the key on. */
   async buy(listed: ListedSecret, waitLedgers: number, fees: Fees): Promise<void> {
-    const { id, contractId, title } = listed;
+    const { id, contractId } = listed;
     const contract = new WhisperContract(contractId);
-    const [secret, { box }, progress] = await Promise.all([
-      contract.secret(id),
-      this.api<{ box: string }>("GET", `/api/whisper/secrets/${id}`),
+    // The server says the price and sends the text, so compare them with Stellar before paying.
+    const [secret, progress] = await Promise.all([
+      this.look(id, contractId),
       this.progress(id, contractId),
     ]);
     if (progress.state !== "new") throw new Error("You already paid for this secret");
-    if (!secret) throw new Error("This secret isn't on Stellar");
-    // The server says both of these, so compare them with Stellar before paying.
     if (secret.price !== BigInt(listed.price)) throw new Error("The price shown is wrong");
-    if ((await sha256(box)) !== secret.textHash) throw new Error("The scrambled text was changed");
-
-    // Save the private number before any money moves. Without it, the answer can't be opened.
-    // Keep an earlier one, because an earlier try may still arrive.
-    const keys = this.memory().bought[id]?.keys ?? createBuyerKeys();
-    this.remember((memory) => {
-      memory.bought[id] = { id, contractId, title, lock: secret.lock, box, keys };
-    });
     const authorization = await contract.signAsk(this.wallet.address, this.wallet.sign, {
       id,
       price: secret.price,
-      keys,
+      keys: await buyerKeys(this.wallet.master, contractId, id),
       wait: waitLedgers,
       fee: feeFor(fees, "ask"),
     });
@@ -167,7 +149,7 @@ export class Person {
       contract.latestLedger(),
     ]);
     if (knower) {
-      if (!this.memory().known[id] && !this.openParcel(id, contractId, knower.parcel)) {
+      if (!this.memory().known[id] && !(await this.recall(id, contractId, knower.parcel))) {
         return { state: "elsewhere" };
       }
       return { state: "known", number: knower.number, heardFrom: knower.heardFrom };
@@ -246,30 +228,48 @@ export class Person {
     });
   }
 
-  private openParcel(
+  /** A secret and its scrambled text, checked against Stellar. */
+  private async look(id: string, contractId: string) {
+    const [secret, { box }] = await Promise.all([
+      new WhisperContract(contractId).secret(id),
+      this.api<{ box: string }>("GET", `/api/whisper/secrets/${id}`),
+    ]);
+    if (!secret) throw new Error("This secret isn't on Stellar");
+    if ((await sha256(box)) !== secret.textHash) throw new Error("The scrambled text was changed");
+    return { ...secret, box };
+  }
+
+  /** Work out the key again. An author has no parcel. False if it takes other words than these. */
+  private async recall(
     id: string,
     contractId: string,
-    parcel: { key: string; hint: string } | null,
-  ): boolean {
-    const bought = this.memory().bought[id];
-    if (!parcel || !bought || bought.contractId !== contractId) return false;
-    const { title, box, lock, keys } = bought;
-    const key = unwrap(id, lock, parcel, keys.privateNumber);
+    parcel: WrappedKey | null,
+  ): Promise<boolean> {
+    const { lock, box } = await this.look(id, contractId);
+    const { master } = this.wallet;
+    let key: string;
+    try {
+      key = parcel
+        ? unwrap(id, lock, parcel, (await buyerKeys(master, contractId, id)).privateNumber)
+        : await authorKey(master, contractId, id, lock);
+    } catch {
+      return false;
+    }
     this.remember((memory) => {
-      memory.known[id] = { id, contractId, title, key, box };
-      delete memory.bought[id];
+      memory.known[id] = { id, contractId, key, box };
     });
     return true;
   }
 
-  private get storageKey() {
+  /** Where this person's keys are saved. */
+  get storageKey() {
     return `ink402_whisper_${this.wallet.address}`;
   }
 
   private memory(): Memory {
     const saved = this.storage.getItem(this.storageKey);
     if (saved) return JSON.parse(saved) as Memory;
-    return { known: {}, bought: {}, handed: null };
+    return { known: {}, handed: null };
   }
 
   private remember(change: (memory: Memory) => void) {

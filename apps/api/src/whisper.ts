@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { SECRET_LIMITS, usdcToAtomicUnits } from "@ink402/shared";
 import { WhisperContract } from "@ink402/whisper";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
-import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, or } from "drizzle-orm";
 import type { Ink402Db } from "./db/client.js";
 import { userProfiles, whisperAsks, whisperSecrets } from "./db/schema.js";
 import { xlmPriceUsd } from "./lib/xlm-price.js";
@@ -16,7 +16,7 @@ export const WHISPER_CONTRACT_ROLE = "contract:whisper";
  * of it is rent for storage. Measured on testnet in December 2026. The main network has a longer
  * minimum, so measure again there. `docs/whisper-lock.md` has an estimate.
  */
-const NETWORK_COST = { seal: 0.04, ask: 0.045, opening: 0.035 };
+const NETWORK_COST = { seal: 0.04, ask: 0.045, opening: 0.06 };
 
 /** Leaves room for prices that move, and for the few transactions that fail. */
 const SAFETY_MARGIN = 1.25;
@@ -184,12 +184,17 @@ export class WhisperService {
     };
   }
 
-  /** The server opens passkey wallets while they are still empty, so their owners pay later. */
+  /** The server opens wallets while they are still empty, so their owners pay later. */
   private async owesOpening(wallet: string): Promise<boolean> {
     const [profile] = await this.db
       .select({ paid: userProfiles.openingPaid })
       .from(userProfiles)
-      .where(and(eq(userProfiles.walletAddress, wallet), isNotNull(userProfiles.credentialId)));
+      .where(
+        and(
+          eq(userProfiles.walletAddress, wallet),
+          or(isNotNull(userProfiles.credentialId), isNotNull(userProfiles.recoveryKey)),
+        ),
+      );
     return profile?.paid === false;
   }
 

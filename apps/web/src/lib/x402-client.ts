@@ -79,6 +79,7 @@ export type UnlockStage = "preparing" | "biometric" | "settling";
 
 export async function provisionPasskeyWallet(
   onStage?: (stage: SafeCreationStage) => void,
+  recoveryKeyHex?: string,
 ): Promise<PasskeyWalletState> {
   onStage?.("biometric");
   const cfgRes = await fetch("/api/passkey/config");
@@ -101,25 +102,30 @@ export async function provisionPasskeyWallet(
   });
 
   onStage?.("deploying");
+  const deployed = await openWallet({
+    credentialId: created.credentialIdBase64Url,
+    publicKeyHex: created.publicKeyHex,
+    recoveryKeyHex,
+  });
+  return { kind: "passkey", ...deployed, credentialId: created.credentialIdBase64Url };
+}
+
+/** Ask the server to open a wallet for a passkey, for the key from 12 words, or for both. */
+export async function openWallet(keys: {
+  credentialId?: string;
+  publicKeyHex?: string;
+  recoveryKeyHex?: string;
+}): Promise<Omit<PasskeyWalletState, "kind">> {
   const res = await fetch("/api/passkey/account", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      credentialId: created.credentialIdBase64Url,
-      publicKeyHex: created.publicKeyHex,
-    }),
+    body: JSON.stringify(keys),
   });
   if (!res.ok) {
-    const err = (await res
-      .json()
-      .catch(() => ({ error: "Failed to deploy Passkey Smart Account" }))) as {
-      error?: string;
-    };
-    throw new Error(err.error ?? `Passkey deployment failed (${res.status})`);
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `The server didn't open the wallet (${res.status})`);
   }
-
-  const deployed = (await res.json()) as Omit<PasskeyWalletState, "kind">;
-  return { kind: "passkey", ...deployed };
+  return (await res.json()) as Omit<PasskeyWalletState, "kind">;
 }
 
 export interface SplitterStatus {
