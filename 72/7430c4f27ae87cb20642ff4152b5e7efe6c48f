@@ -1,0 +1,61 @@
+README.md
+  s_18af36afbb9b32::t_eeed925ea72e67 60,70
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_10b859f592f6b1 168
+apps/api/src/db/schema.ts
+  s_18af36afbb9b32::t_17534fee2a06c2 133-134
+apps/api/src/lib/xlm-price.ts
+  s_18af36afbb9b32::t_970e5e0ad51327 1-23
+apps/api/src/routes/whisper.ts
+  s_18af36afbb9b32::t_9448bb84c45ed7 6-7,37-38,43-59
+apps/api/src/scripts/deploy-whisper.ts
+  s_18af36afbb9b32::t_d12a16934610df 19-21,26
+apps/api/src/scripts/try-whisper.ts
+  s_18af36afbb9b32::t_daf440283c9a9b 9,13,79-82,112,116-117,130,132,139-141,145,150-153,158,165,169,174-181,184-185,188-190,193-195,198-202,204-208,217-226,240,246-250,254,257-272,276,283
+apps/api/src/stellar-testnet.ts
+  s_18af36afbb9b32::t_0191a6783787fe 446,461,465-467
+apps/api/src/whisper.test.ts
+  s_18af36afbb9b32::t_20f1dff00c89ee 5,9,40-41,48,53,66,69-82
+apps/api/src/whisper.ts
+  s_18af36afbb9b32::t_65cd320fb9157a 5,7-8,14-19,21-24,37-44,57-61,63-64,86-87,91,93-94,97-108,111-143,145,147-148,152-154,170-222,240,242,257-259,264,268,274-275,277,288-297,299,301-305,307,309-315,318,321,323,328,334,339,355,357-358,365-366,375-376,380
+apps/web/src/components/WhisperPage.tsx
+  s_18af36afbb9b32::t_20aac9e406d5ce 3,79-84,88,93,95-106,109,117-119,121-122,125-139,141-145,148,156-157,205-206,209-213,219-227,243-246,264,267,269,271,296,309-313
+contracts/whisper/src/lib.rs
+  s_18af36afbb9b32::t_677b6c3b59e12e 3,14-16,111,175-177,188-189,221,226-227,237-238,259-261,266-267,301,334,357-358,388,390-398
+contracts/whisper/src/test.rs
+  s_18af36afbb9b32::t_0acf9c9e109b11 5,7,17,46-47,63-64,70,81,83-84,109,166,168-173,175-187,207,220-221,236-237,260,277
+packages/whisper/src/contract.ts
+  s_18af36afbb9b32::t_13a616c8af8567 26-30,77-81,98-99,138,144,146,153-154,156,163,165,172-173,176-180,187-188,194-199,232-236
+packages/whisper/src/person.ts
+  s_18af36afbb9b32::t_53ee57939a5146 1,35-43,66-71,75,100-105,114,131,156,186-188,190-193,195-200,206-207,209-212,216-218,221-246,272,294-297
+contracts/whisper/test_snapshots/test/gives_the_money_back_only_when_the_time_is_up.1.json
+  s_18af36afbb9b32::t_6e4da220244fae 76-79,122,153,156-159,184-203,215,238,241-244,274,586,591,652,688
+contracts/whisper/test_snapshots/test/never_charges_twice.1.json
+  s_18af36afbb9b32::t_3411e46fd206e4 76-79,122,153,156-159,184-190,192,195-198,202-203,205,215-216,528,533,610
+contracts/whisper/test_snapshots/test/passes_a_secret_from_person_to_person.1.json
+  s_18af36afbb9b32::t_18384fa97168dc 76-79,123,154,157-160,185-191,193,196-199,203-204,206,212-213,227,258,261-264,289-295,297,300-303,307-308,310,320,383,403,423,721,726,787,823
+contracts/whisper/test_snapshots/test/refuses_bad_seals.1.json
+  s_18af36afbb9b32::t_e96cc59226c64d 76-79,338,343
+contracts/whisper/test_snapshots/test/refuses_wrong_keys_and_strangers.1.json
+  s_18af36afbb9b32::t_031796817630d0 76-79,122,153,156-159,184-203,526,531,608
+contracts/whisper/test_snapshots/test/the_payer_agrees_to_the_helper_and_the_fee.1.json
+  s_18af36afbb9b32::t_6720499a76359c 3-4,76-79,131-134,157,160-163,193,372,378,381,386,389,394,397,402,405,451,505,510,551,639,691,889
+docs/whisper-lock.md
+  s_18af36afbb9b32::t_bd34bbf38bfe72 15-16,19,34,44,54,59-60,64,67-77,79,81,83-86,95,122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "727430c4f27ae87cb20642ff4152b5e7efe6c48f",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
