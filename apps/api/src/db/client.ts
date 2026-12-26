@@ -2,7 +2,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "./schema.js";
 
-export const DEFAULT_DATABASE_URL = "postgres://ink402:ink402_dev@localhost:5432/ink402";
+export const DEFAULT_DATABASE_URL = "postgres://ink402:ink402_dev@localhost:5532/ink402";
 
 export type Ink402Db = ReturnType<typeof createDbClient>["db"];
 

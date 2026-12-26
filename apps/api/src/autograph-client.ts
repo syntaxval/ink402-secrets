@@ -1,4 +1,4 @@
-const AUTOGRAPH_URL = process.env.AUTOGRAPH_URL ?? "http://127.0.0.1:4021";
+const AUTOGRAPH_URL = process.env.AUTOGRAPH_URL ?? "http://127.0.0.1:4121";
 
 export interface ImageStampResponse {
   autographId: string;

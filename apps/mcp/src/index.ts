@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { Ink402AgentClient } from "./client.js";
 
-const apiUrl = process.env.INK402_API_URL ?? "http://localhost:4020";
+const apiUrl = process.env.INK402_API_URL ?? "http://localhost:4120";
 const agentSecretKey = process.env.INK402_AGENT_SECRET;
 const signerMode = process.env.INK402_SIGNER_MODE === "demo" ? "demo" : "agent-vault";
 
