@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { STELLAR_TOKEN_DECIMALS } from "./constants.js";
 
-export const MediaKindSchema = z.enum(["recipe", "photo", "dataset", "audio", "video", "essay"]);
-export type MediaKind = z.infer<typeof MediaKindSchema>;
+export const ContentKindSchema = z.literal("secret");
+export type ContentKind = z.infer<typeof ContentKindSchema>;
 
 export const AccessModeSchema = z.enum(["unlock_once", "pay_per_call"]);
 export type AccessMode = z.infer<typeof AccessModeSchema>;
@@ -22,7 +22,7 @@ export const CatalogItemPreviewSchema = z.object({
   creatorHandle: z.string().optional(),
   creatorAttestationStatus: z.enum(["unverified", "attested", "anchored"]).optional(),
   creatorAnchorExplorerUrl: z.string().url().optional(),
-  kind: MediaKindSchema,
+  kind: ContentKindSchema,
   accessMode: AccessModeSchema,
   pricing: PricingRuleSchema,
   currentPriceUsdc: z.string(),

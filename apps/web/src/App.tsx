@@ -20,10 +20,10 @@ import { DevInspectorDrawer } from "./components/DevInspectorDrawer.js";
 import { DevicesModal } from "./components/DevicesModal.js";
 import { DiscoverHero } from "./components/DiscoverHero.js";
 import { HardwareVaultDrawer } from "./components/HardwareVaultDrawer.js";
-import { MediaLightboxModal } from "./components/MediaLightboxModal.js";
 import { Navbar } from "./components/Navbar.js";
 import { PairDevicePage } from "./components/PairDevicePage.js";
 import { RecoverWalletModal } from "./components/RecoverWalletModal.js";
+import { SecretViewerModal } from "./components/SecretViewerModal.js";
 import { type ToastItem, type ToastVariant, ToastViewport } from "./components/ToastViewport.js";
 import {
   type ActiveWalletSummary,
@@ -63,7 +63,7 @@ import {
 
 const VALID_TABS = new Set(["discover", "studio"]);
 const VALID_STUDIO_SECTIONS = new Set(["manage", "publish", "verify"]);
-const VALID_CATEGORIES = new Set(["all", "owned", "photo", "video", "audio", "writing", "api"]);
+const VALID_CATEGORIES = new Set(["all", "owned"]);
 
 function isActiveTab(value: string): value is "discover" | "studio" {
   return VALID_TABS.has(value);
@@ -574,25 +574,11 @@ export function App() {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
       if (categoryFilter === "owned" && !item.unlocked && !unlockedMap[item.slug]) return false;
-      if (categoryFilter === "photo" && item.kind !== "photo") return false;
-      if (categoryFilter === "video" && item.kind !== "video") return false;
-      if (categoryFilter === "audio" && item.kind !== "audio") return false;
-      if (categoryFilter === "writing" && item.kind !== "recipe" && item.kind !== "essay") {
-        return false;
-      }
-      if (
-        categoryFilter === "api" &&
-        item.kind !== "dataset" &&
-        item.accessMode !== "pay_per_call"
-      ) {
-        return false;
-      }
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
         item.creatorName.toLowerCase().includes(q) ||
-        item.summary.toLowerCase().includes(q) ||
-        item.kind.toLowerCase().includes(q)
+        item.summary.toLowerCase().includes(q)
       );
     });
   }, [catalogQuery.data, categoryFilter, searchQuery, unlockedMap]);
@@ -602,11 +588,6 @@ export function App() {
     return {
       all: items.length,
       owned: items.filter((i) => Boolean(i.unlocked || unlockedMap[i.slug])).length,
-      photo: items.filter((i) => i.kind === "photo").length,
-      video: items.filter((i) => i.kind === "video").length,
-      audio: items.filter((i) => i.kind === "audio").length,
-      writing: items.filter((i) => i.kind === "recipe" || i.kind === "essay").length,
-      api: items.filter((i) => i.kind === "dataset" || i.accessMode === "pay_per_call").length,
     };
   }, [catalogQuery.data, unlockedMap]);
 
@@ -814,7 +795,7 @@ export function App() {
                 <section className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-rose-500/30 bg-rose-500/5 px-6 py-14 text-center">
                   <div className="space-y-1">
                     <p className="text-sm font-semibold text-slate-200">
-                      Couldn&apos;t load drops right now
+                      Couldn&apos;t load secrets right now
                     </p>
                     <p className="text-xs text-slate-400">
                       {catalogQuery.error instanceof Error
@@ -837,10 +818,9 @@ export function App() {
                     <PenTool className="h-5 w-5" />
                   </div>
                   <div className="max-w-md space-y-1.5">
-                    <p className="text-base font-semibold text-slate-100">No drops published yet</p>
+                    <p className="text-base font-semibold text-slate-100">No secrets yet</p>
                     <p className="text-xs leading-relaxed text-slate-400">
-                      Publish your first photo, video, audio track, recipe, essay, or Agent API in
-                      Studio — buyers unlock in one tap and 98% settles directly to your account.
+                      Write the first one. You set the price, and 98% of every sale is yours.
                     </p>
                   </div>
                   <button
@@ -852,7 +832,7 @@ export function App() {
                     className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 shadow-lg shadow-amber-400/10 transition hover:bg-amber-300"
                   >
                     <PenTool className="h-3.5 w-3.5" />
-                    Publish your first drop
+                    Sell the first secret
                   </button>
                 </section>
               ) : filteredCatalog.length === 0 ? (
@@ -860,14 +840,12 @@ export function App() {
                   <Search className="h-6 w-6 text-slate-500" />
                   <div className="space-y-1">
                     <p className="text-sm font-semibold text-slate-200">
-                      {categoryFilter === "owned"
-                        ? "Your library is empty"
-                        : "No matching drops yet"}
+                      {categoryFilter === "owned" ? "Your library is empty" : "No matching secrets"}
                     </p>
                     <p className="text-xs text-slate-400">
                       {categoryFilter === "owned"
-                        ? "Unlock any drop in one tap and it lives here forever — synced across your paired devices."
-                        : "Try clearing your search or switching to another category."}
+                        ? "Secrets you buy appear here, on all your paired devices."
+                        : "Try clearing your search."}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 pt-1">
@@ -879,7 +857,7 @@ export function App() {
                       }}
                       className="cursor-pointer rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-600"
                     >
-                      Show all drops
+                      Show all secrets
                     </button>
                     <button
                       type="button"
@@ -889,7 +867,7 @@ export function App() {
                       }}
                       className="cursor-pointer rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300"
                     >
-                      Publish one in Studio
+                      Sell one
                     </button>
                   </div>
                 </section>
@@ -950,7 +928,7 @@ export function App() {
       />
 
       {viewerTarget && (
-        <MediaLightboxModal
+        <SecretViewerModal
           item={viewerTarget.item}
           unlocked={viewerTarget.unlocked}
           onClose={() => setViewerTarget(null)}

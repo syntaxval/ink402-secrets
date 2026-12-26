@@ -8,7 +8,6 @@ import {
   Loader2,
   Lock,
   Maximize2,
-  Play,
   ShieldCheck,
   Unlock,
 } from "lucide-react";
@@ -16,7 +15,6 @@ import { useState } from "react";
 import { downloadUnlockedItem, formatUsd, getEffectiveTipUsdc } from "../lib/format.js";
 import type { UnlockResult, UnlockStage } from "../lib/x402-client.js";
 import { UnlockCardProgress } from "./DelightProgress.js";
-import { KindIcon } from "./KindIcon.js";
 
 export interface CatalogCardProps {
   item: CatalogItemPreview;
@@ -46,15 +44,9 @@ export function CatalogCard({
   const [tipOpen, setTipOpen] = useState<boolean | undefined>(undefined);
   const [receiptOpen, setReceiptOpen] = useState(false);
 
-  const isAutoLoadingOwned =
-    item.accessMode === "unlock_once" && Boolean(item.unlocked) && !unlocked;
+  const isAutoLoadingOwned = Boolean(item.unlocked) && !unlocked;
   const livePriceUsdc = item.currentPriceUsdc;
 
-  const previewImage =
-    typeof item.previewPayload.previewDataUri === "string"
-      ? item.previewPayload.previewDataUri
-      : null;
-  const teaser = typeof item.previewPayload.teaser === "string" ? item.previewPayload.teaser : null;
   const isOwned = Boolean(item.unlocked || unlocked);
   const tipMap = tipValue !== undefined ? { [item.slug]: tipValue } : {};
   const effectiveTip = getEffectiveTipUsdc(item, tipMap);
@@ -65,14 +57,8 @@ export function CatalogCard({
 
   return (
     <article className="group flex flex-col overflow-hidden rounded-3xl border border-slate-800/80 bg-slate-900/50 shadow-lg shadow-black/25 transition duration-300 hover:-translate-y-0.5 hover:border-slate-700/90 hover:bg-slate-900/75 hover:shadow-xl hover:shadow-black/40">
-      {/* Visual-First Edge-to-Edge Media Stage */}
+      {/* Teaser, or the secret once revealed */}
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-950">
-        {/* Top-Left Category Glass Pill */}
-        <span className="pointer-events-none absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-950/70 px-2.5 py-1 text-[11px] font-medium capitalize text-slate-200 backdrop-blur-md">
-          <KindIcon kind={item.kind} />
-          {item.kind}
-        </span>
-
         {/* Top-Right Price / Owned Glass Pill */}
         {item.unlocked || unlocked ? (
           <span className="pointer-events-none absolute right-3 top-3 z-10 inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 backdrop-blur-md">
@@ -85,7 +71,7 @@ export function CatalogCard({
           </span>
         )}
 
-        {/* Live Unlocking Shimmer Overlay on Media Stage */}
+        {/* Live Unlocking Shimmer Overlay */}
         {isUnlockingThis && !unlocked && (
           <div
             aria-hidden="true"
@@ -106,111 +92,19 @@ export function CatalogCard({
             aria-label={`Open ${item.title} in viewer`}
             className="group/stage relative block h-full w-full cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
           >
-            {item.kind === "photo" ? (
-              <img
-                src={
-                  unlocked.mediaUrl ??
-                  (unlocked.content.startsWith("data:")
-                    ? unlocked.content
-                    : `data:image/svg+xml;utf8,${encodeURIComponent(unlocked.content)}`)
-                }
-                alt={item.title}
-                className="h-full w-full object-cover transition duration-500 group-hover/stage:scale-[1.03]"
-              />
-            ) : item.kind === "video" ? (
-              <div className="relative h-full w-full bg-black">
-                <video
-                  src={unlocked.mediaUrl ?? unlocked.content}
-                  preload="metadata"
-                  muted
-                  playsInline
-                  className="h-full w-full bg-black object-cover transition duration-500 group-hover/stage:scale-[1.02]"
-                >
-                  <track kind="captions" />
-                </video>
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 transition group-hover/stage:bg-black/35">
-                  <span className="flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-slate-950/75 text-white shadow-xl backdrop-blur-md transition duration-200 group-hover/stage:scale-110 group-hover/stage:bg-amber-400 group-hover/stage:text-slate-950">
-                    <Play className="ml-0.5 h-6 w-6 fill-current" />
-                  </span>
-                </div>
-              </div>
-            ) : item.kind === "audio" ? (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-rose-950/50 via-slate-950 to-amber-950/30 px-5 pt-6">
-                <div className="flex h-10 items-end gap-1">
-                  {[45, 85, 60, 100, 70, 90, 50, 75, 40].map((h) => (
-                    <span
-                      key={h}
-                      style={{ height: `${h}%` }}
-                      className="w-1.5 rounded-full bg-rose-400/85 transition group-hover/stage:bg-amber-300"
-                    />
-                  ))}
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/70 px-3 py-1 text-[11px] font-medium text-slate-100 backdrop-blur-md">
-                  <Play className="h-3 w-3 fill-current" />
-                  Open Audio Player
-                </span>
-              </div>
-            ) : (
-              <pre className="h-full w-full overflow-hidden bg-slate-950 px-5 pb-4 pt-12 font-mono text-[11px] leading-relaxed text-slate-200 whitespace-pre-wrap">
-                {unlocked.content}
-              </pre>
-            )}
+            <p className="h-full w-full overflow-hidden whitespace-pre-wrap break-words px-6 pb-4 pt-12 font-serif text-sm leading-relaxed text-slate-100">
+              {unlocked.content}
+            </p>
             <span className="pointer-events-none absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full border border-white/15 bg-slate-950/75 px-2.5 py-1 text-[10px] font-medium text-slate-200 opacity-0 backdrop-blur-md transition duration-200 group-hover/stage:opacity-100">
               <Maximize2 className="h-3 w-3" />
-              {item.kind === "video" ? "Watch" : item.kind === "photo" ? "Expand" : "Open"}
+              Open
             </span>
           </button>
-        ) : previewImage ? (
-          <img
-            src={previewImage}
-            alt={item.title}
-            className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
-          />
-        ) : item.kind === "video" ? (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 bg-gradient-to-br from-violet-950/60 via-slate-950 to-slate-950">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full border border-violet-400/30 bg-violet-500/15 text-violet-200 shadow-lg shadow-violet-950/50 transition group-hover:scale-105 group-hover:bg-violet-500/25">
-              <Play className="ml-0.5 h-5 w-5 fill-current" />
-            </div>
-            <span className="text-[11px] font-medium text-violet-200/70">
-              Original Master Video
-            </span>
-          </div>
-        ) : item.kind === "audio" ? (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-rose-950/50 via-slate-950 to-amber-950/25">
-            <div className="flex items-end gap-1.5 h-10">
-              {[35, 70, 50, 95, 65, 100, 55, 80, 45, 75, 40].map((h) => (
-                <span
-                  key={h}
-                  style={{ height: `${h}%` }}
-                  className="w-1.5 rounded-full bg-gradient-to-t from-rose-500/60 to-amber-300/80 transition group-hover:opacity-100 opacity-80"
-                />
-              ))}
-            </div>
-            <span className="text-[11px] font-medium text-rose-200/70">Lossless Studio Audio</span>
-          </div>
-        ) : teaser ? (
-          <div className="relative flex h-full w-full flex-col justify-center bg-gradient-to-br from-amber-950/25 via-slate-950 to-slate-950 px-6 pt-8">
-            <p className="line-clamp-4 font-serif text-sm italic leading-relaxed text-slate-300/90">
-              “{teaser}”
-            </p>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-slate-950 to-transparent"
-            />
-          </div>
-        ) : item.kind === "dataset" ? (
-          <div className="relative h-full w-full bg-slate-950 px-5 pt-11">
-            <pre className="overflow-hidden font-mono text-[10px] leading-relaxed text-emerald-300/75">
-              {JSON.stringify(item.previewPayload.sampleSchema, null, 2)}
-            </pre>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-slate-950 to-transparent"
-            />
-          </div>
         ) : (
-          <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-600">
-            <KindIcon kind={item.kind} />
+          <div className="flex h-full w-full flex-col justify-center bg-gradient-to-br from-amber-950/25 via-slate-950 to-slate-950 px-6 pt-8">
+            <p className="line-clamp-4 font-serif text-base italic leading-relaxed text-slate-300/90">
+              “{item.summary}”
+            </p>
           </div>
         )}
       </div>
@@ -245,8 +139,6 @@ export function CatalogCard({
                 ))}
             </div>
           </div>
-
-          <p className="line-clamp-2 text-xs leading-relaxed text-slate-400">{item.summary}</p>
 
           {/* Collapsible Receipt & Provenance on Unlocked Cards */}
           {unlocked?.autograph && (
@@ -312,7 +204,7 @@ export function CatalogCard({
         {/* Card Footer Actions */}
         <div className="mt-5 space-y-3">
           {/* Progressive Disclosure Tip Bar */}
-          {(!isOwned || item.accessMode === "pay_per_call") &&
+          {!isOwned &&
             (showTipPicker ? (
               <div className="space-y-2 rounded-2xl border border-slate-800/90 bg-slate-950/70 p-3">
                 <div className="flex items-center justify-between text-[11px]">
@@ -386,7 +278,7 @@ export function CatalogCard({
           ) : (
             /* Primary Apple-Clean CTA Button */
             <div className="flex items-center gap-2">
-              {unlocked && item.accessMode === "unlock_once" ? (
+              {unlocked ? (
                 <button
                   type="button"
                   onClick={() => downloadUnlockedItem(item, unlocked)}
@@ -396,40 +288,23 @@ export function CatalogCard({
                   Download Copy
                 </button>
               ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onUnlock(item)}
-                    disabled={isUnlockingAny || isAutoLoadingOwned}
-                    className={`inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold transition disabled:opacity-60 ${
-                      item.unlocked
-                        ? "bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/35 hover:bg-emerald-500/25"
-                        : "bg-slate-50 text-slate-950 shadow-sm hover:bg-white"
-                    }`}
-                  >
-                    {item.unlocked ? (
-                      <Unlock className="h-3.5 w-3.5" />
-                    ) : (
-                      <Lock className="h-3.5 w-3.5" />
-                    )}
-                    {item.accessMode === "pay_per_call"
-                      ? `Run Query · ${formatUsd(totalWithTip)}`
-                      : item.unlocked
-                        ? "Open Your Copy"
-                        : `Unlock · ${formatUsd(totalWithTip)}`}
-                  </button>
-
-                  {unlocked && (
-                    <button
-                      type="button"
-                      onClick={() => downloadUnlockedItem(item, unlocked)}
-                      className="inline-flex cursor-pointer items-center justify-center rounded-full border border-slate-700 bg-slate-800 p-2.5 text-slate-200 transition hover:bg-slate-700"
-                      title="Download autographed copy"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                    </button>
+                <button
+                  type="button"
+                  onClick={() => onUnlock(item)}
+                  disabled={isUnlockingAny || isAutoLoadingOwned}
+                  className={`inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold transition disabled:opacity-60 ${
+                    item.unlocked
+                      ? "bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/35 hover:bg-emerald-500/25"
+                      : "bg-slate-50 text-slate-950 shadow-sm hover:bg-white"
+                  }`}
+                >
+                  {item.unlocked ? (
+                    <Unlock className="h-3.5 w-3.5" />
+                  ) : (
+                    <Lock className="h-3.5 w-3.5" />
                   )}
-                </>
+                  {item.unlocked ? "Open Your Copy" : `Reveal · ${formatUsd(totalWithTip)}`}
+                </button>
               )}
             </div>
           )}

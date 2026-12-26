@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type PaymentRequiredChallenge, X402_HEADERS } from "@ink402/shared";
 import { SessionKeySigner } from "@ink402/signers";
 import { describe, expect, it } from "vitest";
@@ -18,8 +19,8 @@ describe("ink402 x402 API flow", () => {
     };
     expect(demo.balanceUsdc).toBe("5.00");
 
-    // 2. Request paywalled Banana Cake Recipe without payment -> 402
-    const unpaidRes = await app.request("/api/items/banana-cake");
+    // 2. Request paywalled secret without payment -> 402
+    const unpaidRes = await app.request("/api/items/banana-bread");
     expect(unpaidRes.status).toBe(402);
     const challengeHeader = unpaidRes.headers.get(X402_HEADERS.paymentRequired);
     expect(challengeHeader).toBeTruthy();
@@ -31,14 +32,14 @@ describe("ink402 x402 API flow", () => {
 
     // 3. Sign the x402 challenge with SessionKeySigner
     const signer = new SessionKeySigner(demo.secretKey);
-    const nonce = "nonce-banana-cake-001";
+    const nonce = "nonce-banana-bread-001";
     const expirationLedger = 1234567;
     const msg = buildAuthChallengeMessage({
       network: req.network,
       asset: req.asset,
       payTo: req.payTo,
       amount: req.amount,
-      itemSlug: "banana-cake",
+      itemSlug: "banana-bread",
       payer: demo.address,
       nonce,
       expirationLedger,
@@ -57,7 +58,7 @@ describe("ink402 x402 API flow", () => {
     });
 
     // 4. Retry with PAYMENT-SIGNATURE -> 200 OK + Autograph + Entitlement
-    const paidRes = await app.request("/api/items/banana-cake", {
+    const paidRes = await app.request("/api/items/banana-bread", {
       headers: { [X402_HEADERS.paymentSignature]: paymentHeader },
     });
     expect(paidRes.status).toBe(200);
@@ -68,7 +69,7 @@ describe("ink402 x402 API flow", () => {
       content: string;
       autograph: { autographId: string; txHash: string };
     };
-    expect(unlocked.content).toContain("Brown-Butter Banana Cake");
+    expect(unlocked.content).toContain("dark kitchen at 5 am");
     expect(unlocked.autograph.autographId).toHaveLength(16);
 
     // 5. Verify balance was deducted (5.00 - 0.10 = 4.90)
@@ -77,7 +78,7 @@ describe("ink402 x402 API flow", () => {
     expect(walletJson.balanceUsdc).toBe("4.90");
 
     // 6. Re-access with X-Entitlement-Token -> 200 OK without paying twice
-    const reuseRes = await app.request("/api/items/banana-cake", {
+    const reuseRes = await app.request("/api/items/banana-bread", {
       headers: { [X402_HEADERS.entitlementToken]: entitlementToken ?? "" },
     });
     expect(reuseRes.status).toBe(200);
@@ -85,7 +86,7 @@ describe("ink402 x402 API flow", () => {
     expect(reused.reusedEntitlement).toBe(true);
 
     // 7. Replaying the same payment nonce must be blocked with 409 Conflict
-    const replayRes = await app.request("/api/items/banana-cake", {
+    const replayRes = await app.request("/api/items/banana-bread", {
       headers: { [X402_HEADERS.paymentSignature]: paymentHeader },
     });
     expect(replayRes.status).toBe(409);
@@ -101,30 +102,50 @@ describe("ink402 x402 API flow", () => {
     expect(verified.autograph.buyerAddress).toBe(demo.address);
   });
 
-  it("allows creators to publish a new paywalled item at a fixed price", async () => {
+  it("publishes a secret without leaking it, or anything derived from it, before payment", async () => {
     const app = createApp({ mode: "simulated" });
+    const secret = "I love banana bread";
     const form = new FormData();
-    form.append("title", "Secret Sourdough Crumb Formula");
-    form.append("creatorName", "Baker Alex");
-    form.append("summary", "High-hydration country loaf guide.");
-    form.append("kind", "recipe");
-    form.append("accessMode", "unlock_once");
-    form.append("priceUsdc", "2.00");
-    form.append("contentText", "# Sourdough\n80% hydration, 18h cold proof.");
+    form.append("title", "Breakfast");
+    form.append("summary", "Something about my mornings.");
+    form.append("priceUsdc", "0.02");
+    form.append("contentText", secret);
 
-    const createRes = await app.request("/api/items", {
-      method: "POST",
-      body: form,
-    });
+    const createRes = await app.request("/api/items", { method: "POST", body: form });
     expect(createRes.status).toBe(201);
-    const created = (await createRes.json()) as {
+    const createdText = await createRes.text();
+    const { item } = JSON.parse(createdText) as {
       item: { slug: string; currentPriceUsdc: string };
     };
-    expect(created.item.currentPriceUsdc).toBe("2.00");
+    expect(item.currentPriceUsdc).toBe("0.02");
 
-    // Newly published item immediately responds with 402 Payment Required
-    const paywallRes = await app.request(`/api/items/${created.item.slug}`);
+    const paywallRes = await app.request(`/api/items/${item.slug}`);
     expect(paywallRes.status).toBe(402);
+
+    const publicBodies = [
+      createdText,
+      await paywallRes.text(),
+      ...(await Promise.all(
+        ["/api/catalog", `/api/items/${item.slug}/preview`, "/api/studio/items", "/llms.txt"].map(
+          async (path) => (await app.request(path)).text(),
+        ),
+      )),
+    ];
+    const secretHash = createHash("sha256").update(secret).digest("hex");
+    for (const body of publicBodies) {
+      expect(body).toContain(item.slug);
+      expect(body).not.toContain(secret);
+      expect(body).not.toContain(secretHash);
+    }
+  });
+
+  it("rejects a secret with no public teaser", async () => {
+    const app = createApp({ mode: "simulated" });
+    const form = new FormData();
+    form.append("title", "Breakfast");
+    form.append("contentText", "I love banana bread");
+    const res = await app.request("/api/items", { method: "POST", body: form });
+    expect(res.status).toBe(400);
   });
 
   it("attests @handle cryptographically and resolves bidirectionally (@handle <-> wallet)", async () => {

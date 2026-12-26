@@ -21,7 +21,6 @@ import {
   updateStudioItem,
   verifyImageAutograph,
 } from "../lib/x402-client.js";
-import { KindIcon } from "./KindIcon.js";
 
 export interface CreatorStudioProps {
   section: StudioSection;
@@ -53,7 +52,7 @@ export function CreatorStudio({
   // Publish New form state
   const [title, setTitle] = useState("");
   const [creatorName, setCreatorName] = useState(
-    verifiedDisplayName ?? (verifiedHandle ? `@${verifiedHandle}` : "Independent Creator"),
+    verifiedDisplayName ?? (verifiedHandle ? `@${verifiedHandle}` : "Anonymous"),
   );
 
   useEffect(() => {
@@ -64,13 +63,8 @@ export function CreatorStudio({
     }
   }, [verifiedDisplayName, verifiedHandle]);
   const [summary, setSummary] = useState("");
-  const [kind, setKind] = useState<"photo" | "video" | "audio" | "recipe" | "essay" | "dataset">(
-    "photo",
-  );
-  const [accessMode, setAccessMode] = useState<"unlock_once" | "pay_per_call">("unlock_once");
   const [priceUsdc, setPriceUsdc] = useState("0.25");
   const [contentText, setContentText] = useState("");
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
 
   // Verify Leak state
   const [verifyResult, setVerifyResult] = useState<AutographVerifyResult | null>(null);
@@ -104,7 +98,6 @@ export function CreatorStudio({
       setTitle("");
       setSummary("");
       setContentText("");
-      setUploadFile(null);
       onPublished({
         id: crypto.randomUUID(),
         timestamp: new Date().toLocaleTimeString(),
@@ -143,14 +136,8 @@ export function CreatorStudio({
       form.append("creatorAddress", activeAddress);
     }
     form.append("summary", summary);
-    form.append("kind", kind);
-    form.append("accessMode", accessMode);
     form.append("priceUsdc", priceUsdc);
-    if ((kind === "photo" || kind === "video" || kind === "audio") && uploadFile) {
-      form.append("file", uploadFile);
-    } else {
-      form.append("contentText", contentText);
-    }
+    form.append("contentText", contentText);
     publishMutation.mutate(form);
   }
 
@@ -309,9 +296,6 @@ export function CreatorStudio({
                     >
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-950 ring-1 ring-slate-800">
-                            <KindIcon kind={drop.kind} />
-                          </div>
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-sm font-semibold text-slate-100">{drop.title}</h3>
@@ -487,12 +471,10 @@ export function CreatorStudio({
         ) : section === "publish" ? (
           <section className="rounded-3xl border border-slate-800/90 bg-slate-900/60 p-6 space-y-5">
             <div>
-              <h3 className="text-lg font-semibold tracking-tight text-slate-50">
-                Publish a New Drop
-              </h3>
+              <h3 className="text-lg font-semibold tracking-tight text-slate-50">Sell a Secret</h3>
               <p className="mt-0.5 text-xs text-slate-400">
-                Upload a photo, video, audio track, recipe, or API dataset. Every buyer receives a
-                uniquely autographed copy automatically.
+                Only your own secrets, please. Every buyer gets a copy made for them, and a sold
+                secret can&apos;t be unsold.
               </p>
             </div>
 
@@ -506,14 +488,14 @@ export function CreatorStudio({
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Midnight Tokyo Street Photo (RAW)"
+                  placeholder="e.g. Every single morning"
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-slate-100 placeholder:text-slate-500"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label htmlFor="studio-creator" className="text-xs font-medium text-slate-300">
-                  Creator Name
+                  Pen Name
                 </label>
                 <input
                   id="studio-creator"
@@ -525,64 +507,16 @@ export function CreatorStudio({
 
               <div className="space-y-1.5 md:col-span-2">
                 <label htmlFor="studio-summary" className="text-xs font-medium text-slate-300">
-                  Public Teaser Summary
+                  Public Teaser
                 </label>
                 <input
                   id="studio-summary"
                   required
                   value={summary}
                   onChange={(e) => setSummary(e.target.value)}
-                  placeholder="A short hook buyers see before unlocking…"
+                  placeholder="What everyone sees before paying. Don't give it away."
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-slate-100 placeholder:text-slate-500"
                 />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 md:col-span-2">
-                <div className="space-y-1.5">
-                  <label htmlFor="studio-kind" className="text-xs font-medium text-slate-300">
-                    Format
-                  </label>
-                  <select
-                    id="studio-kind"
-                    value={kind}
-                    onChange={(e) =>
-                      setKind(
-                        e.target.value as
-                          | "photo"
-                          | "video"
-                          | "audio"
-                          | "recipe"
-                          | "essay"
-                          | "dataset",
-                      )
-                    }
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-100"
-                  >
-                    <option value="photo">Photo (PNG / JPEG)</option>
-                    <option value="video">Video (MP4 / MOV / WebM)</option>
-                    <option value="audio">Audio (WAV / MP3 / M4A)</option>
-                    <option value="recipe">Recipe (Markdown)</option>
-                    <option value="essay">Essay / Story</option>
-                    <option value="dataset">JSON Dataset / API</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="studio-access" className="text-xs font-medium text-slate-300">
-                    Access License
-                  </label>
-                  <select
-                    id="studio-access"
-                    value={accessMode}
-                    onChange={(e) =>
-                      setAccessMode(e.target.value as "unlock_once" | "pay_per_call")
-                    }
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-100"
-                  >
-                    <option value="unlock_once">Buy Once · Keep Forever</option>
-                    <option value="pay_per_call">Pay Per Call (API)</option>
-                  </select>
-                </div>
               </div>
 
               <div className="space-y-1.5 md:col-span-2">
@@ -599,46 +533,20 @@ export function CreatorStudio({
                 />
               </div>
 
-              {kind === "photo" || kind === "video" || kind === "audio" ? (
-                <div className="space-y-1.5 md:col-span-2">
-                  <label htmlFor="studio-file" className="text-xs font-medium text-slate-300">
-                    {kind === "video"
-                      ? "Master Video File (MP4 / MOV / WebM)"
-                      : kind === "audio"
-                        ? "Master Audio File (WAV / MP3 / M4A)"
-                        : "Master Image File (PNG / JPEG)"}
-                  </label>
-                  <input
-                    id="studio-file"
-                    type="file"
-                    required
-                    accept={
-                      kind === "video"
-                        ? "video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
-                        : kind === "audio"
-                          ? "audio/wav,audio/mpeg,audio/mp4,audio/x-m4a,.wav,.mp3,.m4a"
-                          : "image/png,image/jpeg"
-                    }
-                    onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-slate-300"
-                  />
-                </div>
-              ) : (
-                <div className="space-y-1.5 md:col-span-2">
-                  <label htmlFor="studio-content" className="text-xs font-medium text-slate-300">
-                    Content Body
-                  </label>
-                  <textarea
-                    id="studio-content"
-                    required
-                    rows={4}
-                    value={contentText}
-                    onChange={(e) => setContentText(e.target.value)}
-                    placeholder="Paste your full secret recipe, essay, or JSON payload…"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-xs text-slate-100"
-                  />
-                </div>
-              )}
+              <div className="space-y-1.5 md:col-span-2">
+                <label htmlFor="studio-content" className="text-xs font-medium text-slate-300">
+                  Your Secret
+                </label>
+                <textarea
+                  id="studio-content"
+                  required
+                  rows={4}
+                  value={contentText}
+                  onChange={(e) => setContentText(e.target.value)}
+                  placeholder="Only people who pay will read this."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-slate-100"
+                />
+              </div>
 
               <div className="flex items-center justify-end gap-2.5 md:col-span-2 pt-2">
                 <button
@@ -672,9 +580,8 @@ export function CreatorStudio({
             </div>
 
             <p className="mb-4 text-xs text-slate-400">
-              Drop any unlocked Photo (PNG/JPEG), Video (MP4/MOV/WebM), or Audio (WAV/MP3/M4A) —
-              even after re-exporting or stripping metadata — to extract the hidden 64-bit watermark
-              and trace it back to the buyer&apos;s Stellar transaction.
+              Drop an autographed card image, even one that was re-saved or stripped of metadata, to
+              read its hidden 64-bit mark and find the Stellar payment it belongs to.
             </p>
 
             <label
@@ -693,12 +600,12 @@ export function CreatorStudio({
               )}
               <span className="text-xs font-medium text-slate-200">
                 {verifyMutation.isPending
-                  ? "Running forensic watermark extraction (DCT / FFT / 64-bit A/B)…"
-                  : "Drop a Photo (PNG/JPEG), Video (MP4/MOV), or Audio (WAV/MP3) to trace the buyer"}
+                  ? "Reading the hidden mark…"
+                  : "Drop a card image (PNG or JPEG) to trace its buyer"}
               </span>
               <input
                 type="file"
-                accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm,audio/wav,audio/mpeg,audio/mp4,audio/x-m4a,.mp4,.mov,.webm,.wav,.mp3,.m4a"
+                accept="image/png,image/jpeg,image/webp"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -718,22 +625,14 @@ export function CreatorStudio({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold">
                     {verifyResult.detected
-                      ? `AUTOGRAPH DETECTED (${(verifyResult.mediaType ?? "image").toUpperCase()}) • ID: ${verifyResult.autographId}`
+                      ? `AUTOGRAPH DETECTED • ID: ${verifyResult.autographId}`
                       : "No valid ink402 perceptual autograph detected"}
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    Confidence: {(verifyResult.confidence * 100).toFixed(1)}% •{" "}
-                    {verifyResult.mediaType === "video"
-                      ? `${verifyResult.blocksSampled} A/B segments`
-                      : `CRC-16: ${verifyResult.crcValid ? "VALID" : "FAIL"} • ${verifyResult.blocksSampled} blocks`}
+                    Confidence: {(verifyResult.confidence * 100).toFixed(1)}% • CRC-16:{" "}
+                    {verifyResult.crcValid ? "VALID" : "FAIL"} • {verifyResult.blocksSampled} blocks
                   </span>
                 </div>
-                {verifyResult.variantSequence && (
-                  <div className="mt-2 truncate text-[10px] text-violet-300">
-                    64-bit A/B Sequence: {verifyResult.variantSequence}
-                  </div>
-                )}
-
                 {verifyResult.matchedPurchase && (
                   <div className="mt-3 space-y-1 border-t border-emerald-500/20 pt-3 text-[11px]">
                     <div>

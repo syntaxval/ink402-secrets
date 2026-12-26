@@ -731,7 +731,6 @@ export interface UnlockResult {
     accessMode: string;
   };
   content: string;
-  mediaUrl?: string;
   reusedEntitlement: boolean;
   receipt?: PaymentReceipt;
   autograph?: {
@@ -851,13 +850,11 @@ export async function updateStudioItem(
 }
 
 export interface AutographVerifyResult {
-  mediaType?: "image" | "audio" | "video";
   detected: boolean;
   autographId: string | null;
   confidence: number;
   crcValid: boolean;
   blocksSampled: number;
-  variantSequence?: string;
   matchedPurchase: {
     autographId: string;
     itemSlug: string;

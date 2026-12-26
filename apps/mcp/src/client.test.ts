@@ -9,9 +9,9 @@ describe("Ink402AgentClient (MCP)", () => {
     const challenge = {
       x402Version: 2,
       resource: {
-        url: "http://localhost:4020/api/items/stellar-dex-feed",
-        description: "Stellar DEX Feed",
-        mimeType: "application/json",
+        url: "http://localhost:4120/api/items/banana-bread",
+        description: "Every single morning",
+        mimeType: "text/plain",
       },
       accepts: [
         {
@@ -24,8 +24,8 @@ describe("Ink402AgentClient (MCP)", () => {
           maxTimeoutSeconds: 60,
           extra: {
             areFeesSponsored: true,
-            itemId: "item-dex",
-            accessMode: "pay_per_call",
+            itemId: "item-banana-bread",
+            accessMode: "unlock_once",
             mode: "testnet_live",
             escalationReason:
               "Price (1.00 USDC) exceeds Agent per-tx cap (0.60 USDC) — Ledger hardware approval required",
@@ -44,13 +44,13 @@ describe("Ink402AgentClient (MCP)", () => {
       });
 
     const client = new Ink402AgentClient({
-      apiUrl: "http://localhost:4020",
+      apiUrl: "http://localhost:4120",
       agentSecretKey: signer.getSecretKey(),
       signerMode: "agent-vault",
       fetchImpl: mockFetch,
     });
 
-    const outcome = await client.buyAndDownload({ slug: "stellar-dex-feed" });
+    const outcome = await client.buyAndDownload({ slug: "banana-bread" });
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) {
       expect(outcome.requiresLedgerEscalation).toBe(true);

@@ -1,7 +1,4 @@
-import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
-import { dirname, join, parse, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { fileURLToPath } from "node:url";
 import { inArray, notInArray } from "drizzle-orm";
 import { DEMO_CATALOG } from "../catalog.js";
 import { createDbClient } from "../db/client.js";
@@ -14,12 +11,6 @@ import {
   userSessions,
 } from "../db/schema.js";
 import { DEMO_SEED_STATE_ROLE } from "../store.js";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = resolve(__dirname, "../../../../.data");
-const UPLOADS_DIR = join(DATA_DIR, "uploads");
-const AUTOGRAPHS_DIR = join(DATA_DIR, "autographs");
-const VIDEO_AB_DIR = join(DATA_DIR, "video_ab");
 
 interface CliOptions {
   dryRun: boolean;
@@ -45,9 +36,8 @@ function parseArgs(argv: string[]): CliOptions {
 function printHelp() {
   console.log(`Usage: pnpm wipe [options]
 
-Clears user-published drops (or ALL drops including seeded demos with --all),
-their cascaded entitlements and autographs, and associated media files
-under .data/ (uploads, video_ab, autographs).
+Clears user-published drops (or ALL drops including seeded demos with --all)
+and their cascaded entitlements and autographs.
 
 Always preserves:
   - system_accounts (relayer, treasury, deployed Soroban contracts & passkey WASM)
@@ -58,85 +48,9 @@ Options:
   --all, --include-demo  Remove ALL drops including the seeded demo catalog (${DEMO_CATALOG.map((i) => i.slug).join(", ")})
                          and disable auto-seeding until you run \`pnpm seed:demo\`
   --reset-demo-unlocks   Also clear entitlements & autographs on the seeded demo items
-  --dry-run, -n          Preview what would be deleted without modifying DB or disk
+  --dry-run, -n          Preview what would be deleted without modifying the database
   --yes, -y              Skip the interactive confirmation prompt
   --help, -h             Show this help message`);
-}
-
-function getPathSizeBytes(targetPath: string): number {
-  const stats = statSync(targetPath);
-  if (!stats.isDirectory()) return stats.size;
-  let total = 0;
-  for (const entry of readdirSync(targetPath)) {
-    total += getPathSizeBytes(join(targetPath, entry));
-  }
-  return total;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-interface DiskTarget {
-  category: "uploads" | "video_ab" | "autographs";
-  path: string;
-  name: string;
-  sizeBytes: number;
-}
-
-function collectDiskTargets(
-  keptUploadPaths: Set<string>,
-  keptSlugs: Set<string>,
-  keptAutographIds: Set<string>,
-): DiskTarget[] {
-  const targets: DiskTarget[] = [];
-
-  if (existsSync(UPLOADS_DIR)) {
-    for (const entry of readdirSync(UPLOADS_DIR)) {
-      const fullPath = resolve(UPLOADS_DIR, entry);
-      if (!keptUploadPaths.has(fullPath)) {
-        targets.push({
-          category: "uploads",
-          path: fullPath,
-          name: entry,
-          sizeBytes: getPathSizeBytes(fullPath),
-        });
-      }
-    }
-  }
-
-  if (existsSync(VIDEO_AB_DIR)) {
-    for (const entry of readdirSync(VIDEO_AB_DIR)) {
-      const fullPath = resolve(VIDEO_AB_DIR, entry);
-      if (!keptSlugs.has(entry)) {
-        targets.push({
-          category: "video_ab",
-          path: fullPath,
-          name: entry,
-          sizeBytes: getPathSizeBytes(fullPath),
-        });
-      }
-    }
-  }
-
-  if (existsSync(AUTOGRAPHS_DIR)) {
-    for (const entry of readdirSync(AUTOGRAPHS_DIR)) {
-      const fullPath = resolve(AUTOGRAPHS_DIR, entry);
-      const autographId = parse(entry).name;
-      if (!keptAutographIds.has(autographId)) {
-        targets.push({
-          category: "autographs",
-          path: fullPath,
-          name: entry,
-          sizeBytes: getPathSizeBytes(fullPath),
-        });
-      }
-    }
-  }
-
-  return targets;
 }
 
 async function confirmPrompt(question: string): Promise<boolean> {
@@ -170,9 +84,7 @@ async function main() {
           .select({
             slug: items.slug,
             title: items.title,
-            kind: items.kind,
             archived: items.archived,
-            storagePath: items.storagePath,
           })
           .from(items),
         db.select({ id: entitlements.id, itemSlug: entitlements.itemSlug }).from(entitlements),
@@ -196,26 +108,6 @@ async function main() {
     const autographsToDelete = allAutographs.filter((row) =>
       opts.resetDemoUnlocks ? true : deleteSlugSet.has(row.itemSlug),
     );
-    const keptAutographIds = new Set(
-      allAutographs
-        .filter((row) => !(opts.resetDemoUnlocks ? true : deleteSlugSet.has(row.itemSlug)))
-        .map((row) => row.autographId),
-    );
-
-    const keptSlugs = new Set(keptItems.map((row) => row.slug));
-    const keptUploadPaths = new Set(
-      keptItems
-        .map((row) => (row.storagePath ? resolve(row.storagePath) : null))
-        .filter((p): p is string => p !== null),
-    );
-
-    const diskTargets = collectDiskTargets(keptUploadPaths, keptSlugs, keptAutographIds);
-    const totalDiskBytes = diskTargets.reduce((sum, t) => sum + t.sizeBytes, 0);
-
-    const uploadsTargets = diskTargets.filter((t) => t.category === "uploads");
-    const videoAbTargets = diskTargets.filter((t) => t.category === "video_ab");
-    const autographTargets = diskTargets.filter((t) => t.category === "autographs");
-
     console.log(
       `\nink402 Drop Wipe${opts.includeDemo ? " (ALL DROPS)" : ""}${opts.dryRun ? " (DRY RUN)" : ""}`,
     );
@@ -227,7 +119,7 @@ async function main() {
     for (const item of itemsToDelete) {
       const tag = item.archived ? " [archived]" : "";
       const demoTag = demoSlugSet.has(item.slug) ? " [demo]" : "";
-      console.log(`      - ${item.slug} (${item.kind})${demoTag}${tag}`);
+      console.log(`      - ${item.slug}${demoTag}${tag}`);
     }
     console.log(
       `  • Entitlements:           ${entitlementsToDelete.length}${opts.resetDemoUnlocks ? " (including demo unlocks)" : " (cascaded from user drops)"}`,
@@ -235,17 +127,6 @@ async function main() {
     console.log(
       `  • Autograph records:      ${autographsToDelete.length}${opts.resetDemoUnlocks ? " (including demo unlocks)" : " (cascaded from user drops)"}`,
     );
-    console.log(
-      `  • .data/uploads files:    ${uploadsTargets.length} (${formatBytes(uploadsTargets.reduce((s, t) => s + t.sizeBytes, 0))})`,
-    );
-    console.log(
-      `  • .data/video_ab dirs:    ${videoAbTargets.length} (${formatBytes(videoAbTargets.reduce((s, t) => s + t.sizeBytes, 0))})`,
-    );
-    console.log(
-      `  • .data/autographs files: ${autographTargets.length} (${formatBytes(autographTargets.reduce((s, t) => s + t.sizeBytes, 0))})`,
-    );
-    console.log(`  • Total disk reclaimed:   ${formatBytes(totalDiskBytes)}`);
-
     console.log("\nWill PRESERVE:");
     console.log(
       `  • Demo catalog items:     ${keptItems.length} (${keptItems.map((i) => i.slug).join(", ") || "none"})`,
@@ -263,7 +144,6 @@ async function main() {
       itemsToDelete.length === 0 &&
       entitlementsToDelete.length === 0 &&
       autographsToDelete.length === 0 &&
-      diskTargets.length === 0 &&
       !opts.includeDemo;
 
     if (nothingToDo) {
@@ -312,12 +192,8 @@ async function main() {
       }
     });
 
-    for (const target of diskTargets) {
-      rmSync(target.path, { recursive: true, force: true });
-    }
-
     console.log(
-      `Wipe complete: removed ${itemsToDelete.length} drop(s), ${entitlementsToDelete.length} entitlement(s), ${autographsToDelete.length} autograph(s), and ${diskTargets.length} disk artifact(s) (${formatBytes(totalDiskBytes)} reclaimed).`,
+      `Wipe complete: removed ${itemsToDelete.length} drop(s), ${entitlementsToDelete.length} entitlement(s), and ${autographsToDelete.length} autograph(s).`,
     );
     if (opts.includeDemo) {
       console.log(

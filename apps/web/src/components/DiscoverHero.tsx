@@ -5,11 +5,6 @@ import { Ink402Logo } from "./Ink402Logo.js";
 const CATEGORIES: ReadonlyArray<{ id: CategoryFilter; label: string }> = [
   { id: "all", label: "All" },
   { id: "owned", label: "My Library" },
-  { id: "photo", label: "Photos" },
-  { id: "video", label: "Videos" },
-  { id: "audio", label: "Audio" },
-  { id: "writing", label: "Recipes & Essays" },
-  { id: "api", label: "Agent APIs" },
 ];
 
 export interface DiscoverHeroProps {
@@ -55,14 +50,14 @@ export function DiscoverHero({
         <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-xl space-y-2.5">
             <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-amber-400/90">
-              Tap in. Own it.
+              Tap in. Find out.
             </p>
             <h2 className="text-2xl font-bold tracking-tight text-slate-50 sm:text-3xl">
-              Direct drops from independent creators.
+              Secrets for sale.
             </h2>
             <p className="text-sm leading-relaxed text-slate-400">
-              Unlock photos, videos, audio, writing, and APIs with one biometric tap. Creators keep
-              98% of every sale and 100% of tips.
+              Find out you&apos;re not the only one. Pay a few cents to read a stranger&apos;s
+              secret, or sell one of your own.
             </p>
           </div>
 
@@ -84,7 +79,7 @@ export function DiscoverHero({
                 className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700/90 bg-slate-900/80 px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200"
               >
                 <PenTool className="h-3.5 w-3.5 text-amber-400" />
-                Publish your work
+                Sell a secret
               </button>
             )}
             <span className="text-[11px] text-slate-500">
@@ -147,8 +142,8 @@ export function DiscoverHero({
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search drops, creators…"
-            aria-label="Search drops and creators"
+            placeholder="Search teasers…"
+            aria-label="Search secrets"
             className="w-full rounded-xl border border-slate-800 bg-slate-900/70 py-2 pl-9 pr-8 text-xs text-slate-100 placeholder:text-slate-500 transition focus:border-amber-400/50 focus:outline-none"
           />
           {searchQuery && (

@@ -24,9 +24,9 @@ server.registerTool(
   {
     title: "Search ink402 Catalog",
     description:
-      "Search available paywalled recipes, photos, essays, and JSON datasets on ink402 with current USDC pricing.",
+      "Search sealed secrets on ink402 by their public teaser, with current USDC prices.",
     inputSchema: {
-      query: z.string().optional().describe("Optional search keyword (title, kind, or summary)"),
+      query: z.string().optional().describe("Optional search keyword (title or teaser)"),
     },
   },
   async ({ query }) => {
@@ -39,8 +39,6 @@ server.registerTool(
             items.map((i) => ({
               slug: i.slug,
               title: i.title,
-              kind: i.kind,
-              accessMode: i.accessMode,
               currentPriceUsdc: i.currentPriceUsdc,
               summary: i.summary,
               unlocked: i.unlocked,

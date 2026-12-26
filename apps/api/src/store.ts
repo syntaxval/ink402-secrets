@@ -1,7 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { AccessMode, MediaKind, PricingRule } from "@ink402/shared";
+import type { AccessMode, ContentKind, PricingRule } from "@ink402/shared";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { DEMO_CATALOG, type SeededCatalogItem } from "./catalog.js";
 import { createDbClient, type Ink402Db } from "./db/client.js";
@@ -14,9 +11,6 @@ import {
   userSessions,
 } from "./db/schema.js";
 import type { AutographRecord, EntitlementRecord } from "./x402.js";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const UPLOADS_DIR = join(__dirname, "../../../.data/uploads");
 
 export const DEMO_SEED_STATE_ROLE = "demo_catalog_seed_state";
 
@@ -308,39 +302,20 @@ export class PostgresStore implements Ink402Store {
   }
 
   private rowToCatalogItem(row: typeof items.$inferSelect): SeededCatalogItem {
-    let binaryMaster: Uint8Array | undefined;
-    let fullContent = row.contentText ?? "";
-
-    if (row.storagePath) {
-      try {
-        const bytes = readFileSync(row.storagePath);
-        binaryMaster = new Uint8Array(bytes);
-        fullContent = `data:${row.mimeType};base64,${bytes.toString("base64")}`;
-      } catch {
-        // Fallback to seeded master if file moved
-        const seeded = DEMO_CATALOG.find((s) => s.slug === row.slug);
-        if (seeded?.binaryMaster) {
-          binaryMaster = seeded.binaryMaster;
-          fullContent = seeded.fullContent;
-        }
-      }
-    }
-
     return {
       id: row.id,
       slug: row.slug,
       title: row.title,
       creatorName: row.creatorName,
       creatorAddress: row.creatorAddress,
-      kind: row.kind as MediaKind,
+      kind: row.kind as ContentKind,
       accessMode: row.accessMode as AccessMode,
       pricing: row.pricingJson as PricingRule,
       summary: row.summary,
       mimeType: row.mimeType,
       autographTier: row.autographTier as "metadata" | "perceptual",
       previewPayload: (row.previewPayloadJson ?? {}) as Record<string, unknown>,
-      fullContent,
-      binaryMaster,
+      fullContent: row.contentText ?? "",
       originalSha256: row.originalSha256,
       archived: row.archived,
     };
@@ -358,7 +333,6 @@ export class PostgresStore implements Ink402Store {
   }
 
   async seedDemoCatalog(): Promise<{ inserted: string[]; existing: string[] }> {
-    mkdirSync(UPLOADS_DIR, { recursive: true });
     const inserted: string[] = [];
     const existingSlugs: string[] = [];
 
@@ -372,12 +346,6 @@ export class PostgresStore implements Ink402Store {
       if (existing.length > 0) {
         existingSlugs.push(item.slug);
         continue;
-      }
-
-      let storagePath: string | null = null;
-      if (item.binaryMaster) {
-        storagePath = join(UPLOADS_DIR, `${item.slug}.png`);
-        writeFileSync(storagePath, item.binaryMaster);
       }
 
       await this.db.insert(items).values({
@@ -394,8 +362,7 @@ export class PostgresStore implements Ink402Store {
         autographTier: item.autographTier,
         previewPayloadJson: item.previewPayload,
         originalSha256: item.originalSha256,
-        contentText: item.binaryMaster ? null : item.fullContent,
-        storagePath,
+        contentText: item.fullContent,
       });
       inserted.push(item.slug);
     }
@@ -511,14 +478,6 @@ export class PostgresStore implements Ink402Store {
   }
 
   async createItem(item: SeededCatalogItem) {
-    mkdirSync(UPLOADS_DIR, { recursive: true });
-    let storagePath: string | null = null;
-    if (item.binaryMaster) {
-      const ext = item.mimeType === "image/jpeg" ? "jpg" : "png";
-      storagePath = join(UPLOADS_DIR, `${item.slug}.${ext}`);
-      writeFileSync(storagePath, item.binaryMaster);
-    }
-
     await this.db.insert(items).values({
       slug: item.slug,
       id: item.id,
@@ -533,8 +492,7 @@ export class PostgresStore implements Ink402Store {
       autographTier: item.autographTier,
       previewPayloadJson: item.previewPayload,
       originalSha256: item.originalSha256,
-      contentText: item.binaryMaster ? null : item.fullContent,
-      storagePath,
+      contentText: item.fullContent,
     });
 
     return item;
