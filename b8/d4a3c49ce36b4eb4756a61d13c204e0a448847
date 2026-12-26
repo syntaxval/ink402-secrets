@@ -1,0 +1,109 @@
+README.md
+  s_18af36afbb9b32::t_31a5d43be21f6f 3,19,50-79
+apps/api/package.json
+  s_18af36afbb9b32::t_11cdee5a5faa34 23
+apps/api/src/app.test.ts
+  s_18af36afbb9b32::t_56734acb245cff 4,156-157,187-190,214-218,221-222,254-256,304-343
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_e82c4bed34e4a9 15,18,20-21,28-34,62-66,77-84,123-152,199,207-211,213,289,294,297,394-402,568-583,589-611,613-618,648-649,653,660-662,675-676,681-682,686-689,691,696-699,705,719,791-792
+apps/api/src/db/schema.ts
+  s_18af36afbb9b32::t_a4afd10d507524 1,64-93
+apps/api/src/index.ts
+  s_18af36afbb9b32::t_69da03870f7e14 7-12
+apps/api/src/lib/rate-limit.ts
+  s_18af36afbb9b32::t_a9ec1d5b5b63ce 1-2,4-5,7-9,11-14,16-26,28-34,36-48,50,52-55,57-59,62-75
+apps/api/src/lib/secret-text.ts
+  s_18af36afbb9b32::t_5262d9ff5a1f42 1-22
+apps/api/src/payment-checks.ts
+  s_18af36afbb9b32::t_86039a578460b7 1-217
+apps/api/src/routes/accounts.ts
+  s_18af36afbb9b32::t_7eb1399a9914c7 24-26,28-29,51,65-70,72-83,97-98,100-104,111-114,123,127,143,225-228,232-233,237,246,290,297-302,375,440,456,465,488,492,511
+apps/api/src/routes/forensics.ts
+  s_18af36afbb9b32::t_95e0bfb8d1e498 5,28,31-37,45-50,52,89-92
+apps/api/src/routes/pairing.ts
+  s_18af36afbb9b32::t_4a7c533e277ea9 2,7-8,53-56,137,171-174,176-178
+apps/api/src/routes/passkey.ts
+  s_18af36afbb9b32::t_aef0cf5315de32 34
+apps/api/src/routes/studio.ts
+  s_18af36afbb9b32::t_db115f16811734 1,3,97-98,103-108,110
+apps/api/src/settlement.test.ts
+  s_18af36afbb9b32::t_cb1a15ff029f84 1-346
+apps/api/src/stellar-testnet.ts
+  s_18af36afbb9b32::t_bba042a1a4090d 1,18,27-39,50-62,83,85-86,247-265,277-278,404-408,430-448,451-482,530-531,536-552,645,647,703,757-759,762-763,768,775-777,808-809,812-823,833-840,873,875,890,1138,1140,1158-1164,1175-1176,1183,1188-1199,1206-1224,1226-1227,1229,1233,1235,1237-1239,1241,1244,1248-1249,1253-1271,1273-1299,1302-1306,1308-1319,1321-1361,1363-1380,1384-1449,1526,1529-1531,1533,1536,1538-1541,1543-1550,1552,1554-1556,1571
+apps/api/src/store.ts
+  s_18af36afbb9b32::t_2021c32b194b50 2,9,75-91,101-110,134-137,206-234,554-574,576-650,682,686
+apps/api/src/x402.ts
+  s_18af36afbb9b32::t_24d8345fa2da6f 153-165
+apps/mcp/package.json
+  s_18af36afbb9b32::t_0d913817973121 21-23
+apps/mcp/src/client.test.ts
+  s_18af36afbb9b32::t_8b5ed8acc616b7 1-3,6-14,18-29,34,36-37,42-54,56-68,70-82,84-86,90-91,93-94,96-105,116
+apps/mcp/src/client.ts
+  s_18af36afbb9b32::t_a0a73eda98318c 2-3,5,9,12,17-22,26,28-30,33-35,44,62-64,71-73,104,106,112-118,124,129,133-136,154,186,189,193-201,204-205,208-209,212-213,245,252-253,255,264,273,292-301,310,312
+apps/mcp/src/index.ts
+  s_18af36afbb9b32::t_88190aed53e97d 9-19,24-26,47-55,72,78,80-81,85,87,97,101,104,107-108,111
+apps/web/src/App.tsx
+  s_18af36afbb9b32::t_c959bce2f001d7 51,215,236,238-242,250,255,257,260,311-314,448,465-468,478,539
+apps/web/src/components/AccountModal.tsx
+  s_18af36afbb9b32::t_e7cd00a7ac9c2c 1,24
+apps/web/src/components/CreatorStudio.tsx
+  s_18af36afbb9b32::t_1fc99b6c9b8b07 1,14,432,462,518,528,530,532-535,545,575
+apps/web/src/components/DevInspectorDrawer.tsx
+  s_18af36afbb9b32::t_d12ebfdfb3d8b2 1,3
+apps/web/src/components/DiscoverHero.tsx
+  s_18af36afbb9b32::t_ef6e1a9745c9c9 85
+apps/web/src/components/HardwareVaultDrawer.tsx
+  s_18af36afbb9b32::t_04477ee0b2cdae 6,9,65,84-85
+apps/web/src/components/Navbar.tsx
+  s_18af36afbb9b32::t_547d3cf6b297b5 197,423
+apps/web/src/lib/format.ts
+  s_18af36afbb9b32::t_931b51a1e35803 4,15
+apps/web/src/lib/wallet-storage.test.ts
+  s_18af36afbb9b32::t_80c6d5301da5e0 75
+apps/web/src/lib/wallet-storage.ts
+  s_18af36afbb9b32::t_b6c5a7893a3c2f 2,26,106
+apps/web/src/lib/x402-client.ts
+  s_18af36afbb9b32::t_bb878efd0ce404 7,368,517,571,592,597-598,652-664,812,834,908-910,915
+contracts/budget-vault/src/lib.rs
+  s_18af36afbb9b32::t_0e73660e0b438c 1-3
+docs/architecture.md
+  s_18af36afbb9b32::t_9fdc7b29b9a4ad 6-8
+package.json
+  s_18af36afbb9b32::t_dcebeb27bdc9ef 5
+packages/shared/src/constants.ts
+  s_18af36afbb9b32::t_b44f14cf879208 15-23
+packages/shared/src/schemas.ts
+  s_18af36afbb9b32::t_bc03c36a33b455 2,12-19
+packages/signers/src/index.ts
+  s_18af36afbb9b32::t_4dbc66c327473b 28
+packages/signers/src/passkey-signer.ts
+  s_18af36afbb9b32::t_0f3c799f742b9b 243,308
+packages/signers/src/payment-guard.ts
+  s_18af36afbb9b32::t_214a0fff4a1419 1-77
+pnpm-lock.yaml
+  s_18af36afbb9b32::t_f484b1318ca972 7-10,35,49-50,76-79,773,1127-1128,1546-1547,2538,2540,2563,2573,2656,2847,3248
+pnpm-workspace.yaml
+  s_18af36afbb9b32::t_2fb7f397cf3078 7-10
+services/autograph/main.py
+  s_18af36afbb9b32::t_c640644ac40f06 24-34,65,87
+services/autograph/test_watermark.py
+  s_18af36afbb9b32::t_27a11a79b20248 97-110
+services/autograph/watermark.py
+  s_18af36afbb9b32::t_9f4db5d1585f47 51-62,117,181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b8d4a3c49ce36b4eb4756a61d13c204e0a448847",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
