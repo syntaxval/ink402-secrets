@@ -1,6 +1,12 @@
 import { atomicUnitsToUsdc, SECRET_LIMITS, usdcToAtomicUnits } from "@ink402/shared";
 import type { Fees, ListedSecret, Person, Progress } from "@ink402/whisper";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type UseQueryResult,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
 import {
   createPerson,
@@ -96,13 +102,31 @@ function Secrets({ person }: { person: Person }) {
     queryFn: () => person.fees(),
     refetchInterval: 60_000,
   });
+  const secrets = list.data?.secrets ?? [];
+  const progresses = useQueries({
+    queries: secrets.map((secret) => ({
+      queryKey: ["whisper", "progress", secret.id, person.wallet.address],
+      queryFn: () => person.progress(secret.id, secret.contractId),
+      refetchInterval: (query: { state: { data?: Progress } }) =>
+        query.state.data?.state === "known" ? (false as const) : 5_000,
+    })),
+  });
+  const cards = secrets.flatMap((secret, index) => {
+    const progress = progresses[index];
+    return progress && !progress.isPending ? [{ secret, progress }] : [];
+  });
+  const isMine = ({ progress }: (typeof cards)[number]) =>
+    progress.data !== undefined && progress.data.state !== "new";
+  const mine = cards.filter(isMine);
+  const forSale = cards.filter((card) => !isMine(card));
+  const isChecking = list.isPending || cards.length < secrets.length;
   const { count, isStuck, goOn } = useAnswers(person);
 
   return (
     <>
       <SealForm person={person} fees={fees.data} />
       <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-semibold text-slate-100">Secrets</h2>
+        <h2 className="text-lg font-semibold text-slate-100">Your secrets</h2>
         <p className="text-sm">
           Keep this page open to pass on the secrets you know. Passed on since you opened it:{" "}
           {count}
@@ -118,10 +142,20 @@ function Secrets({ person }: { person: Person }) {
             </button>
           </div>
         )}
+        {mine.length === 0 && !isChecking && <p>You haven't written or bought any yet.</p>}
+        {mine.map((card) => (
+          <SecretCard key={card.secret.id} person={person} fees={fees.data} {...card} />
+        ))}
+      </section>
+      <section className="flex flex-col gap-4">
+        <h2 className="text-lg font-semibold text-slate-100">For sale</h2>
         <Problem error={list.error ?? fees.error} />
-        {list.data?.secrets.length === 0 && <p>Nobody has sealed a secret yet.</p>}
-        {list.data?.secrets.map((secret) => (
-          <SecretCard key={secret.id} person={person} secret={secret} fees={fees.data} />
+        {isChecking && !list.error && <p>Looking for secrets</p>}
+        {forSale.length === 0 && !isChecking && !list.error && (
+          <p>Nobody else is selling a secret right now.</p>
+        )}
+        {forSale.map((card) => (
+          <SecretCard key={card.secret.id} person={person} fees={fees.data} {...card} />
         ))}
       </section>
     </>
@@ -234,20 +268,16 @@ function SealForm({ person, fees }: { person: Person; fees: Fees | undefined }) 
 function SecretCard({
   person,
   secret,
+  progress,
   fees,
 }: {
   person: Person;
   secret: ListedSecret;
+  progress: UseQueryResult<Progress>;
   fees: Fees | undefined;
 }) {
   const queryClient = useQueryClient();
-  const queryKey = ["whisper", "progress", secret.id, person.wallet.address];
   const [wait, setWait] = useState(720);
-  const progress = useQuery({
-    queryKey,
-    queryFn: () => person.progress(secret.id, secret.contractId),
-    refetchInterval: (query) => (query.state.data?.state === "known" ? false : 5_000),
-  });
   const text = useQuery({
     queryKey: ["whisper", "text", secret.id, person.wallet.address],
     queryFn: () => person.read(secret.id),
@@ -265,7 +295,9 @@ function SecretCard({
   return (
     <article className="flex flex-col gap-3 rounded-xl border border-slate-800 p-4">
       <h3 className="font-semibold text-slate-100">{secret.title}</h3>
-      {progress.data && <p className="text-sm">{describe(progress.data)}</p>}
+      {progress.data && progress.data.state !== "new" && (
+        <p className="text-sm">{describe(progress.data)}</p>
+      )}
       {text.data !== undefined && (
         <p className="whitespace-pre-wrap rounded-lg bg-slate-900 p-3 text-slate-100">
           {text.data}
@@ -303,10 +335,8 @@ function SecretCard({
   );
 }
 
-function describe(progress: Progress): string {
+function describe(progress: Exclude<Progress, { state: "new" }>): string {
   switch (progress.state) {
-    case "new":
-      return "You don't know this one.";
     case "waiting":
       return "Your money is waiting in the contract. Someone who knows the secret has to pass it on. If nobody does in time, you get the price back.";
     case "overdue":
