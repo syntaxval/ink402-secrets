@@ -1,0 +1,35 @@
+apps/api/src/app.test.ts
+  s_18af36afbb9b32::t_d940aa7e58ff75 104
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_02b6679aa36793 120,337,359-361,363
+apps/api/src/routes/studio.ts
+  s_18af36afbb9b32::t_2c5f64bfde48a6 9,91
+apps/web/src/App.tsx
+  s_18af36afbb9b32::t_89a0748f1d7699 66,195
+apps/web/src/components/CatalogCard.tsx
+  s_18af36afbb9b32::t_624e11e1b9bd6b 1,17,51,63,84,313-317,319-321,325-329,331,334-363,365,367-399,402-408,410-419,421-422,425-427,429,431-436
+apps/web/src/components/CreatorStudio.tsx
+  s_18af36afbb9b32::t_1d6be869d31482 113,134,351-385,387-392,405,431,588-599
+apps/web/src/components/DevInspectorDrawer.tsx
+  s_18af36afbb9b32::t_eef4ac8f0ddd64 1,70,100-101
+apps/web/src/lib/format.ts
+  s_18af36afbb9b32::t_6083251623e97a 6
+packages/shared/src/schemas.ts
+  s_18af36afbb9b32::t_11b38cba3ab7c0 10-13,168,170-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0ac2c9787efdd7ee041e2f54e77e914b22b06569",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
