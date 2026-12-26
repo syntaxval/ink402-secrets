@@ -1,0 +1,51 @@
+apps/api/package.json
+  s_18af36afbb9b32::t_c2fd259f4674c8 26,30
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_2df00703fa9a74 24,93-96,172-176,199
+apps/api/src/db/schema.ts
+  s_18af36afbb9b32::t_50c392ef946bc8 174-186
+apps/api/src/push.test.ts
+  s_18af36afbb9b32::t_b05a4496d89dfe 1-33
+apps/api/src/push.ts
+  s_18af36afbb9b32::t_abf7350a959435 1-129
+apps/api/src/routes/whisper.ts
+  s_18af36afbb9b32::t_e4e52d20640970 3,28,35,51-68
+apps/api/src/scripts/try-whisper.ts
+  s_18af36afbb9b32::t_f82389bbfa3be0 55-57,178,272-273,306-310
+apps/api/src/whisper.ts
+  s_18af36afbb9b32::t_3e1b51f09c1523 9,30-31,167,298,320-348,353-354,363-365,420-421
+apps/web/src/components/WhisperPage.tsx
+  s_18af36afbb9b32::t_14e659c5786a9e 11-12,65,82-83,91,125,132,164-202,212-219,221-223,225
+apps/web/src/lib/whisper-push.ts
+  s_18af36afbb9b32::t_f581e3513e576a 1-83
+apps/web/src/lib/whisper-storage.ts
+  s_18af36afbb9b32::t_413c86cdc68343 1-53
+apps/web/src/lib/whisper-wallet.ts
+  s_18af36afbb9b32::t_a78d28a349f9ef 10-11,32-38,79
+apps/web/src/whisper-worker.ts
+  s_18af36afbb9b32::t_b385dbc2e0c9eb 1-126
+apps/web/vite.config.ts
+  s_18af36afbb9b32::t_d36657dbd36140 1,4-45,48
+packages/whisper/src/person.ts
+  s_18af36afbb9b32::t_b17d0b77620ddf 23,25-27,53-57,67,115,157,167,174,194,211,219-227,230,234,239-240,272,283-284,287-292,309-312
+pnpm-lock.yaml
+  s_18af36afbb9b32::t_c6715bdc7384ea 57-59,64-66,1105-1107,1136-1139,1159-1161,1183-1185,1195-1197,1410-1412,1605-1608,1613-1616,1675-1680,1798-1800,1896-1904,1958-1960,2181-2185,2883-2886,2921-2922,2940-2946,2966-2967,2990-2991,3091-3094,3370-3371,3379-3387,3422-3432,3516-3517,3584-3585,3655-3656,3830-3839
+docs/whisper-lock.md
+  s_18af36afbb9b32::t_329a19d81853d2 17,46-74,112,140,173,190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5682c58f94311ae01a357b0b578c7ed53af97b14",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
