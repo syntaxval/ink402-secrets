@@ -49,38 +49,44 @@ function CreateWallet({
   onBack: () => void;
   onWallet: (wallet: WhisperWallet) => void;
 }) {
-  const [isWritten, setIsWritten] = useState(false);
+  const [isSaved, setIsSaved] = useState(false);
+  const copy = useMutation({ mutationFn: () => navigator.clipboard.writeText(phrase) });
   const create = useMutation({
     mutationFn: () => createWallet(phrase, withPasskey),
     onSuccess: onWallet,
   });
   return (
     <section className="flex flex-col items-start gap-4">
-      <h2 className="text-lg font-semibold text-slate-100">Write down these 12 words</h2>
+      <h2 className="text-lg font-semibold text-slate-100">Save these 12 words</h2>
       <p>
         They bring back your wallet, the secrets you wrote and the ones you bought. This is the only
         time you see them. Nobody can replace them, and whoever has them has all of it.
       </p>
-      <ol className="grid w-full list-inside list-decimal grid-cols-2 gap-2 rounded-lg bg-slate-900 p-4 font-mono text-slate-100 sm:grid-cols-3">
-        {phrase.split(" ").map((word, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a word can appear twice, and the order never changes
-          <li key={index}>{word}</li>
-        ))}
-      </ol>
+      <p className="w-full select-all rounded-lg bg-slate-900 p-4 font-mono text-slate-100">
+        {phrase}
+      </p>
+      <button type="button" className={quietButton} onClick={() => copy.mutate()}>
+        {copy.isSuccess ? "Copied" : "Copy the words"}
+      </button>
+      {copy.isError && (
+        <p role="alert" className="text-sm text-rose-400">
+          Your browser didn't allow copying. Click the words to select them, then copy them.
+        </p>
+      )}
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
-          checked={isWritten}
+          checked={isSaved}
           disabled={create.isPending}
-          onChange={(event) => setIsWritten(event.target.checked)}
+          onChange={(event) => setIsSaved(event.target.checked)}
         />
-        I wrote them down
+        I saved them
       </label>
       <div className="flex gap-3">
         <button
           type="button"
           className={button}
-          disabled={!isWritten || create.isPending}
+          disabled={!isSaved || create.isPending}
           onClick={() => create.mutate()}
         >
           {create.isPending ? "Opening your wallet" : "Open my wallet"}
@@ -114,7 +120,7 @@ function RestoreWallet({
     <form onSubmit={submit} className="flex flex-col items-start gap-4">
       <h2 className="text-lg font-semibold text-slate-100">Bring back your wallet</h2>
       <label className="flex w-full flex-col gap-1">
-        Your 12 words, in order
+        Paste your 12 words
         <textarea
           className={field}
           required

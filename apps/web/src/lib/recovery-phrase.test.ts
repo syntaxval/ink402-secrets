@@ -4,6 +4,7 @@ import {
   deriveSecretsKey,
   generateRecoveryPhrase,
   isValidRecoveryPhrase,
+  normalizeRecoveryPhrase,
   resolveRecoveryInput,
 } from "./recovery-phrase.js";
 
@@ -27,6 +28,19 @@ describe("BIP-39 / SEP-0005 Recovery Phrase", () => {
     const fromSecret = await resolveRecoveryInput(fromPhrase?.secretKey ?? "");
     expect(fromSecret?.kind).toBe("secret_key");
     expect(fromSecret?.publicKey).toBe(fromPhrase?.publicKey);
+  });
+
+  it("reads the words back however they were saved", () => {
+    const words = `${"abandon ".repeat(11)}about`.split(" ");
+    const numbered = words.map((word, index) => `${index + 1}. ${word}`);
+    for (const saved of [
+      words.join(","),
+      words.join(", "),
+      words.join("\n"),
+      numbered.join("\n"),
+    ]) {
+      expect(normalizeRecoveryPhrase(saved)).toBe(words.join(" "));
+    }
   });
 
   it("rejects invalid phrases and keys", async () => {

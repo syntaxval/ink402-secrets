@@ -5,9 +5,9 @@ import { Keypair, StrKey } from "@stellar/stellar-sdk";
 const ED25519_CURVE_SEED = new TextEncoder().encode("ed25519 seed");
 const HARDENED_OFFSET = 0x80000000;
 
-/** Normalize whitespace and lowercase a BIP-39 recovery phrase. */
+/** Accept words separated by spaces, commas or new lines, with or without numbers like "1.". */
 export function normalizeRecoveryPhrase(input: string): string {
-  return input.trim().toLowerCase().replace(/\s+/g, " ");
+  return (input.toLowerCase().match(/[a-z]+/g) ?? []).join(" ");
 }
 
 /** Generate a standard 12-word (128-bit entropy) BIP-39 English recovery phrase. */
