@@ -54,11 +54,11 @@ It runs on testnet. It is a showcase, not a business.
 
 ## The wall
 
-| View | Order |
-| --- | --- |
-| Most shared | "Me too" taps divided by reveals, once a secret has at least 5 reveals |
-| Barely known | Secrets with 0 to 2 reveals |
-| New | Newest first |
+| View         | Order                                                                  |
+| ------------ | ---------------------------------------------------------------------- |
+| Most shared  | "Me too" taps divided by reveals, once a secret has at least 5 reveals |
+| Barely known | Secrets with 0 to 2 reveals                                            |
+| New          | Newest first                                                           |
 
 There is no ranking by sales, because that would reward shocking teasers and invented secrets.
 
@@ -81,18 +81,18 @@ Each sealed card shows the teaser, the price, the inkblot fragment, how many peo
 
 ## What stays, goes and waits
 
-| Part | Decision |
-| --- | --- |
-| x402 payments, splitter, passkeys, recovery phrase | Keep |
-| Agent budgets and Ledger approval | Keep |
-| MCP server (`apps/mcp`) | Keep, rename its tools for secrets |
-| Image watermark | Keep |
-| Fixed price and tips | Keep |
-| Audio and video watermarks and players | Remove |
-| Photo, recipe, dataset and essay types | Remove |
-| File uploads and media storage | Remove |
-| Falling prices (Dutch auctions) | Remove |
-| English auctions | Remove from the app, leave the contract in the repo |
+| Part                                               | Decision                                            |
+| -------------------------------------------------- | --------------------------------------------------- |
+| x402 payments, splitter, passkeys, recovery phrase | Keep                                                |
+| Agent budgets and Ledger approval                  | Keep                                                |
+| MCP server (`apps/mcp`)                            | Keep, rename its tools for secrets                  |
+| Image watermark                                    | Keep                                                |
+| Fixed price and tips                               | Keep                                                |
+| Audio and video watermarks and players             | Remove                                              |
+| Photo, recipe, dataset and essay types             | Remove                                              |
+| File uploads and media storage                     | Remove                                              |
+| Falling prices (Dutch auctions)                    | Remove                                              |
+| English auctions                                   | Remove from the app, leave the contract in the repo |
 
 ## Changes to the code
 
