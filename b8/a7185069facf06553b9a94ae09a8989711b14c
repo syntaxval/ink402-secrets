@@ -1,0 +1,43 @@
+apps/api/src/app.test.ts
+  s_18af36afbb9b32::t_222fe2c00ae287 1,4,7,10-244,345-346,362,376
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_33989aacc0d92b 18,245,320,325-329,374-380,434-435,437-444,446,450-452,458,472,475-485
+apps/api/src/lib/session.ts
+  s_18af36afbb9b32::t_6430697af6275b 1-55
+apps/api/src/routes/accounts.ts
+  s_18af36afbb9b32::t_8f8c044d16840c 3-12,14,77-115,150-153,156,158-161,163-164,215-224,228-275,291,327,330-331,393,415,418-426,464-465,488
+apps/api/src/routes/studio.ts
+  s_18af36afbb9b32::t_60a328c851eed4 3,14,18-21,26-27,61-64,70-72
+apps/api/src/stellar-testnet.ts
+  s_18af36afbb9b32::t_499dd3649bc86a 311-312,544-547,585-588,590-595,633-634
+apps/api/src/x402.ts
+  s_18af36afbb9b32::t_94e15e54e927bb 15-17
+apps/mcp/src/client.test.ts
+  s_18af36afbb9b32::t_2c2a88f9a36d1a 2,60-95
+apps/mcp/src/client.ts
+  s_18af36afbb9b32::t_10f106d474f1e7 154-155,254-275
+apps/web/src/App.tsx
+  s_18af36afbb9b32::t_d37d74aa81383f 200-201,343-344,349,357,368-373,384-389,581,795-796,898
+apps/web/src/components/CatalogCard.tsx
+  s_18af36afbb9b32::t_05b948234a5b9a 22-23,37,50
+apps/web/src/components/CreatorStudio.tsx
+  s_18af36afbb9b32::t_a55d1e6d141ffc 17,24,31-32,43-44,79,81-93,103,114-117,224-244
+apps/web/src/lib/x402-client.ts
+  s_18af36afbb9b32::t_9564a37e68ea58 611-662,948,955,957,975-984,996
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b8a7185069facf06553b9a94ae09a8989711b14c",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
