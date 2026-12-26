@@ -1,0 +1,68 @@
+import { type Context, Hono } from "hono";
+import { checkSecretText } from "../lib/secret-text.js";
+import { WhisperRequestError, type WhisperService } from "../whisper.js";
+
+const ADDRESS = /^[CG][A-Z2-7]{55}$/;
+const MAX_AUTHORIZATION_CHARS = 16 * 1024;
+
+async function readFields<K extends string>(c: Context, names: K[]): Promise<Record<K, string>> {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const fields = {} as Record<K, string>;
+  for (const name of names) {
+    const value = body?.[name];
+    if (typeof value !== "string" || !value.trim()) {
+      throw new WhisperRequestError(`${name} is missing`);
+    }
+    fields[name] = value.trim();
+  }
+  return fields;
+}
+
+function requireAddress(value: string) {
+  if (!ADDRESS.test(value)) throw new WhisperRequestError("This isn't a Stellar address");
+}
+
+export function createWhisperRouter(service: WhisperService | null) {
+  const router = new Hono();
+
+  router.get("/secrets", async (c) =>
+    c.json(service ? await service.list() : { contractId: null, secrets: [] }),
+  );
+
+  if (!service) return router;
+
+  router.get("/secrets/:id", async (c) => {
+    const box = await service.box(c.req.param("id"));
+    return box ? c.json({ box }) : c.json({ error: "There is no such secret" }, 404);
+  });
+
+  router.get("/waiting", async (c) => c.json({ waiting: await service.waiting() }));
+
+  router.post("/secrets", async (c) => {
+    const body = await readFields(c, ["author", "title", "box", "authorization"]);
+    requireAddress(body.author);
+    const problem = checkSecretText({ title: body.title });
+    if (problem) throw new WhisperRequestError(problem);
+    if (body.authorization.length > MAX_AUTHORIZATION_CHARS) {
+      throw new WhisperRequestError("This authorization is too long");
+    }
+    return c.json(await service.seal(body), 201);
+  });
+
+  router.post("/asks", async (c) => {
+    const body = await readFields(c, ["buyer", "authorization"]);
+    requireAddress(body.buyer);
+    if (body.authorization.length > MAX_AUTHORIZATION_CHARS) {
+      throw new WhisperRequestError("This authorization is too long");
+    }
+    return c.json(await service.ask(body), 201);
+  });
+
+  router.onError((err, c) => {
+    if (err instanceof WhisperRequestError) return c.json({ error: err.message }, 400);
+    console.error("[ink402] Whisper request failed:", err);
+    return c.json({ error: "Something went wrong on our side. Please try again." }, 500);
+  });
+
+  return router;
+}

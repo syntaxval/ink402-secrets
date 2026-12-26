@@ -20,6 +20,7 @@ apps/
 packages/
   shared/           # Shared Zod schemas, x402 types, pricing & catalog models
   signers/          # Unified AppSigner interface (SessionKey, Passkey, Ledger DMK)
+  whisper/          # The whisper lock: secrets that the server can't read
 docs/
   architecture.md   # Living architecture specification & decisions log
 ```
@@ -77,7 +78,7 @@ Keys saved by older versions are locked on the next start. Old backups may still
 
 The server saves each payment before sending it to Stellar. If it stops halfway, it checks the payment again on the next start and gives the buyer their secret.
 
-Whoever runs the server can read every secret in its database. `docs/whisper-lock.md` is the plan to change that.
+Whoever runs the server can read every secret that is sold the normal way. The test page at `/whisper` works without that. See `docs/whisper-lock.md`.
 
 ## The AI agent tool
 

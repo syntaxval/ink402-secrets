@@ -18,6 +18,7 @@
     "@hono/node-server": "^2.1.11",
     "@ink402/shared": "workspace:*",
     "@ink402/signers": "workspace:*",
+    "@ink402/whisper": "workspace:*",
     "@stellar/stellar-sdk": "^17.5.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.5",

@@ -120,7 +120,7 @@ Each step should land as its own commit with passing checks.
 
 - **Watermark on flat cards.** It was built for photos. We need to test it on plain paper backgrounds, and add paper grain if detection is weak.
 - **Speed.** Drawing and marking a card should not add a noticeable wait after payment.
-- **Secrets at rest.** Text is stored unencrypted in Postgres today. `docs/whisper-lock.md` describes how to change that, so that not even the server can read it.
+- **Secrets at rest.** Text is stored unencrypted in Postgres today. The whisper lock changes that, so that not even the server can read it. A test version works, see `docs/whisper-lock.md`.
 
 ## Later
 

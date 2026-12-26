@@ -5,6 +5,7 @@ members = [
     "passkey-account",
     "budget-vault",
     "auction",
+    "whisper",
 ]
 
 [workspace.dependencies]

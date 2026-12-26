@@ -6,6 +6,7 @@ import {
   STELLAR_NETWORKS,
   usdcToAtomicUnits,
 } from "@ink402/shared";
+import { buildWebAuthnSignatureScVal } from "@ink402/signers";
 import {
   Address,
   Asset,
@@ -122,60 +123,6 @@ export interface PasskeyManagementChallengeResult {
   authEntryHashHex: string;
   signatureExpirationLedger: number;
   rpId: string;
-}
-
-function buildWebAuthnSignatureScVal(webauthn: {
-  credentialId?: string;
-  signatureBase64: string;
-  authenticatorDataBase64: string;
-  clientDataJsonBase64: string;
-}): xdr.ScVal {
-  const sigBytes = Buffer.from(webauthn.signatureBase64, "base64");
-  const authDataBytes = Buffer.from(webauthn.authenticatorDataBase64, "base64");
-  const clientDataBytes = Buffer.from(webauthn.clientDataJsonBase64, "base64");
-  if (sigBytes.length !== 64) {
-    throw new Error(`Expected 64-byte compact secp256r1 signature, got ${sigBytes.length}`);
-  }
-
-  if (webauthn.credentialId) {
-    // PasskeyAccount v2: AccountSignature::WebAuthn(WebAuthnSigData)
-    // Map keys MUST be sorted alphabetically as required by Soroban ScVal encoding
-    const sigMap = xdr.ScVal.scvMap([
-      new xdr.ScMapEntry({
-        key: xdr.ScVal.scvSymbol("authenticator_data"),
-        val: xdr.ScVal.scvBytes(authDataBytes),
-      }),
-      new xdr.ScMapEntry({
-        key: xdr.ScVal.scvSymbol("client_data_json"),
-        val: xdr.ScVal.scvBytes(clientDataBytes),
-      }),
-      new xdr.ScMapEntry({
-        key: xdr.ScVal.scvSymbol("credential_id"),
-        val: xdr.ScVal.scvBytes(Buffer.from(webauthn.credentialId, "utf8")),
-      }),
-      new xdr.ScMapEntry({
-        key: xdr.ScVal.scvSymbol("signature"),
-        val: xdr.ScVal.scvBytes(sigBytes),
-      }),
-    ]);
-    return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("WebAuthn"), sigMap]);
-  }
-
-  // Legacy PasskeyAccount v1 fallback (3-key WebAuthnSigData map)
-  return xdr.ScVal.scvMap([
-    new xdr.ScMapEntry({
-      key: xdr.ScVal.scvSymbol("authenticator_data"),
-      val: xdr.ScVal.scvBytes(authDataBytes),
-    }),
-    new xdr.ScMapEntry({
-      key: xdr.ScVal.scvSymbol("client_data_json"),
-      val: xdr.ScVal.scvBytes(clientDataBytes),
-    }),
-    new xdr.ScMapEntry({
-      key: xdr.ScVal.scvSymbol("signature"),
-      val: xdr.ScVal.scvBytes(sigBytes),
-    }),
-  ]);
 }
 
 function buildEd25519SignatureScVal(ed25519: {
@@ -490,6 +437,49 @@ export class StellarTestnetRelayer {
     return this.withRelayerAccount(async (account) =>
       this.submitSorobanTx(await this.prepareAsRelayer(account, operation, maxFee)),
     );
+  }
+
+  /** Pay the network fee for something a wallet agreed to. Only for the contract and call named. */
+  async submitFor(
+    who: string,
+    entry: xdr.SorobanAuthorizationEntry,
+    target: { contractId: string; functionName: string },
+  ) {
+    requireOwnAuthorization(entry, who);
+    const call = requireContractCall(entry);
+    if (
+      Address.fromScAddress(call.contractAddress).toString() !== target.contractId ||
+      call.functionName.toString() !== target.functionName
+    ) {
+      throw new Error("This authorization is for something else");
+    }
+    return this.submitOperation(
+      Operation.invokeHostFunction({
+        func: xdr.HostFunction.hostFunctionTypeInvokeContract(call),
+        auth: [entry],
+      }),
+    );
+  }
+
+  submitOperation(operation: xdr.Operation) {
+    return this.callAsRelayer(operation, MAX_PAYMENT_FEE);
+  }
+
+  /** Give a new account some XLM for its network fees. Does nothing if the account exists. */
+  async fundNewAccount(address: string, xlm: string): Promise<void> {
+    if (await this.accountExistsOnChain(address)) return;
+    await this.withRelayerAccount(async (account) => {
+      const { relayerKeypair } = await this.requireInitialized();
+      const tx = new TransactionBuilder(account, {
+        fee: FEE_BID,
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(Operation.createAccount({ destination: address, startingBalance: xlm }))
+        .setTimeout(60)
+        .build();
+      tx.sign(relayerKeypair);
+      return this.horizon.submitTransaction(tx);
+    });
   }
 
   /**

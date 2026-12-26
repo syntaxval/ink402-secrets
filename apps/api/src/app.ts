@@ -16,6 +16,7 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { DEMO_CATALOG, type SeededCatalogItem } from "./catalog.js";
+import { createDbClient } from "./db/client.js";
 import { limitRequests, RateLimiter, tooManyRequests } from "./lib/rate-limit.js";
 import { resolveRequestRpId } from "./lib/rp-id.js";
 import { checkSecretText } from "./lib/secret-text.js";
@@ -26,6 +27,7 @@ import { createLedgerRouter } from "./routes/ledger.js";
 import { createPairingRouter } from "./routes/pairing.js";
 import { createPasskeyRouter } from "./routes/passkey.js";
 import { createStudioRouter } from "./routes/studio.js";
+import { createWhisperRouter } from "./routes/whisper.js";
 import {
   AlreadyBoughtError,
   PaymentPendingError,
@@ -34,6 +36,7 @@ import {
   StellarTestnetRelayer,
 } from "./stellar-testnet.js";
 import { type Ink402Store, MemoryStore, PostgresStore } from "./store.js";
+import { WhisperService } from "./whisper.js";
 import {
   buildPaymentRequiredChallenge,
   createEntitlementToken,
@@ -86,6 +89,14 @@ export function createApp(options: CreateAppOptions = {}) {
     setInterval(reconcile, 60_000).unref();
   }
   const seededSlugs = DEMO_CATALOG.map((i) => i.slug);
+  const whisper = relayer
+    ? new WhisperService(createDbClient().db, store, relayer, seededSlugs)
+    : null;
+  if (whisper) {
+    const check = () =>
+      whisper.check().catch((err) => console.error("[ink402] Could not check whispers:", err));
+    setInterval(check, 15_000).unref();
+  }
 
   // Used only in offline simulated unit tests
   const simUsedNonces = new Set<string>();
@@ -152,6 +163,9 @@ export function createApp(options: CreateAppOptions = {}) {
   app.on("GET", "/api/items/:slug", limitRequests({ max: 120, windowMs: MINUTE }));
   app.on("POST", "/api/items", limitRequests({ max: 20, windowMs: HOUR }));
   app.on("POST", "/api/items/:slug/publish", limitRequests({ max: 60, windowMs: HOUR }));
+  app.on("POST", "/api/whisper/secrets", limitRequests({ max: 20, windowMs: HOUR, totalMax: 500 }));
+  app.on("POST", "/api/whisper/asks", limitRequests({ max: 60, windowMs: HOUR, totalMax: 1000 }));
+  app.on("GET", "/api/whisper/*", limitRequests({ max: 240, windowMs: MINUTE }));
   const postsPerWallet = new RateLimiter(10, HOUR);
 
   app.get("/health", (c) =>
@@ -172,6 +186,8 @@ export function createApp(options: CreateAppOptions = {}) {
   app.route("/api", createLedgerRouter(routeDeps));
   app.route("/api", createStudioRouter({ store, ensureSeeded }));
   app.route("/api", createForensicsRouter({ store, ensureSeeded }));
+
+  app.route("/api/whisper", createWhisperRouter(whisper));
 
   app.get("/api/splitter", async (c) => {
     await ensureSeeded();

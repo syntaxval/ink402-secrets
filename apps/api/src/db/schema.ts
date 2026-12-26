@@ -4,6 +4,7 @@ import {
   index,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -145,4 +146,37 @@ export const userSessions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index("user_sessions_wallet_idx").on(table.walletAddress)],
+);
+
+/** Secrets under the whisper lock. The server has the scrambled text and no way to open it. */
+export const whisperSecrets = pgTable("whisper_secrets", {
+  id: text("id").primaryKey(),
+  contractId: text("contract_id").notNull(),
+  title: text("title").notNull(),
+  author: text("author").notNull(),
+  voice: text("voice").notNull(),
+  /** In units of 0.0000001 USDC. */
+  price: text("price").notNull(),
+  /** The scrambled text, in hex. */
+  box: text("box").notNull(),
+  /** False until the server has seen the secret on Stellar. */
+  sealed: boolean("sealed").default(false).notNull(),
+  /** True once the author's voice has the XLM it needs to answer buyers. */
+  voiceFunded: boolean("voice_funded").default(false).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** Buyers who paid or are paying. Stellar has the truth, this is a list of what to look up. */
+export const whisperAsks = pgTable(
+  "whisper_asks",
+  {
+    secretId: text("secret_id")
+      .notNull()
+      .references(() => whisperSecrets.id, { onDelete: "cascade" }),
+    buyer: text("buyer").notNull(),
+    status: text("status").notNull(),
+    voiceFunded: boolean("voice_funded").default(false).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.secretId, table.buyer] })],
 );

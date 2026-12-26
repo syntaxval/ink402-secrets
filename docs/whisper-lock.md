@@ -1,6 +1,6 @@
 # The whisper lock
 
-Status: design, not built yet. The risky part was tried on Stellar testnet on 2026-12-26 and worked.
+Status: a small version works on Stellar testnet, tried on 2026-12-26. The normal way of selling is unchanged. The test page is at `/whisper` and nothing links to it.
 
 ## The idea
 
@@ -12,13 +12,28 @@ Each card can then say how the secret reached you: "You are the 7th person to kn
 
 ## How a sale works
 
-1. **Seal.** The author's browser scrambles the secret and makes a key for it. The server gets only the scrambled text. A public lock goes on Stellar. It can check whether a key is right, but it can't open anything.
-2. **Offer.** The buyer signs "I'll pay $0.10 for the key to this secret". No money moves yet. The offer runs out after a day, or when the buyer cancels it.
-3. **Whisper.** Someone who knows the secret wraps the key so that only this buyer can unwrap it, and sends it to the contract. Their app does this by itself.
-4. **Swap.** The contract checks that the right key is inside, without seeing it. Then it hands over the wrapped key and moves the money, in one step. If the key is wrong, nothing moves.
-5. **Read.** The buyer's browser unwraps the key and opens the text. The buyer can now pass it on too.
+1. **Seal.** The author's browser scrambles the secret and makes a key for it. The server gets only the scrambled text. A public lock goes on Stellar. It can check whether a key is right, but it can't open anything. The author pays the $0.02 posting fee in the same step.
+2. **Ask.** The buyer pays the price into the contract and says how long to wait, between 2.5 minutes and 7 days.
+3. **Tell.** Someone who knows the secret wraps the key so that only this buyer can unwrap it, and sends it to the contract. Their page does this by itself while it is open. The contract checks that the right key is inside, without seeing it. Then it pays the author and the teller.
+4. **Read.** The buyer's browser takes the wrapped key from Stellar, unwraps it and opens the text. The buyer can now pass it on too.
+5. **Refund.** If nobody answers in time, the money goes back to the buyer. The server starts this, but anyone can, and the contract only pays the buyer.
 
-The contract holds the money only within that one step, so there is nothing to refund and nobody keeps anyone's funds.
+Nobody owns the contract. It has no admin, no upgrade and no way to take the money out.
+
+## Why the money waits in the contract
+
+The first design moved money only when the key arrived. It had a hole. A buyer can read a wrapped key as soon as it leaves the teller's browser. If the payment then failed, for example because the buyer had emptied their wallet, they had read the secret for free. A dishonest server could do the same with a made-up buyer.
+
+So the money has to be locked before anyone answers. This has two costs. The contract holds the buyer's money for up to the time they chose, and the buyer can't cancel early. Whether holding it this way matters legally is a question for a lawyer.
+
+The teller's page also doesn't trust the server:
+
+- It checks on Stellar itself that the buyer has paid.
+- It checks that the buyer's two keys belong together.
+- It doesn't answer in the last 2 minutes, because the answer could arrive too late.
+- It sends the wrapped key straight to Stellar, never to the server.
+
+The buyer's page compares the price and the scrambled text with Stellar before it pays.
 
 ## Who gets paid
 
@@ -26,30 +41,50 @@ When a buyer passes a secret on, they get 10% and the author gets 90%. When the 
 
 The 10% is what keeps people's apps answering. It also gives someone who could leak a secret for free a reason to pass it on through the app.
 
+## The voice
+
+Answering has to work without a Touch ID prompt for every buyer. So each browser makes a second key, the voice. It can only answer buyers and pay the network fee for that. It can't spend from the wallet. The server gives each new voice 2 test XLM.
+
 ## What we tried
 
-| Test                                                 | Result                         |
-| ---------------------------------------------------- | ------------------------------ |
-| The author sells to Anna                             | Anna can read it               |
-| Anna passes it to Ben while the author is offline    | Ben can read it                |
-| Money for Ben's 1 XLM purchase                       | 0.9 to the author, 0.1 to Anna |
-| Ben tries to open Anna's copy of the key             | Fails                          |
-| The author or Anna sends a wrong key                 | Refused, no money moves        |
-| Someone who hasn't bought the secret tries to answer | Refused                        |
-| Ben's offer is used a second time                    | Refused                        |
-| Network fee for one sale                             | 0.0053 XLM                     |
-| Network fee for sealing one secret                   | 0.0084 XLM                     |
+`apps/api/src/scripts/try-whisper.ts` runs all of this on testnet. It uses the same code as the web page.
 
-[Ben's purchase on Stellar](https://stellar.expert/explorer/testnet/tx/3330b60aa88bb2f5133a02d75def4be696a4a07e75646bc5b5702bba980f1b7a). The code is in `prototypes/whisper`.
+| Test                                                     | Result                             |
+| -------------------------------------------------------- | ---------------------------------- |
+| The author sells to Anna for $0.10                       | Anna reads it, the author gets all |
+| Anna tells Ben while the author is offline               | Ben reads it, $0.09 and $0.01      |
+| Nobody answers Carl                                      | He gets everything back by itself  |
+| Someone tries to return Ben's money early                | Refused                            |
+| Anna pays twice                                          | Refused                            |
+| Anna sends a wrong key, or one that Ben can't open       | Refused                            |
+| Carl answers with a leaked key, without having bought it | Refused                            |
+| Someone answers in the author's name                     | Refused                            |
+| The server makes up a buyer                              | Anna's page doesn't answer         |
+| The server shows another price or another text           | Carl's page doesn't pay            |
+| Too little time is left                                  | Ben's page doesn't answer          |
+| Seal and buy in a browser, with a software passkey       | Works, the key came in 7 seconds   |
+| Look for the texts in a copy of the server's database    | Only the scrambled texts are there |
+
+## What it costs
+
+| Step | Network fee on testnet | Who pays   |
+| ---- | ---------------------- | ---------- |
+| Seal | 0.039 XLM              | The server |
+| Ask  | 0.029 to 0.039 XLM     | The server |
+| Tell | 0.0026 XLM             | The teller |
+
+Nearly all of the cost of sealing and asking is rent for storage. The contract pays for 30 days. The main network has the same prices but a minimum of 120 days, so expect about 4 times as much there. That is about 0.15 XLM for each, or 1.7 cents at $0.116 per XLM. This is a calculation, not a measurement.
+
+The posting fee covers sealing. **Nothing covers asking yet, and nothing covers the XLM for each voice.** On the main network, whoever runs the server would lose about 1.5 cents per sale and about 23 cents per new voice. This has to be solved before real money.
 
 ## What it can't do
 
-- **Someone who knows has to be online.** The first sale waits for the author. After that, any earlier buyer will do, and AI agents can stay on all day. The buyer isn't charged while they wait. Waking a phone or a closed browser with a notification still has to be tried.
+- **Someone who knows has to be online.** The first sale waits for the author. After that, any earlier buyer will do, and AI agents can stay on all day. The buyer's money waits in the contract until then. Waking a phone or a closed browser with a notification still has to be tried.
 - **Buyers can still leak.** Anyone who paid can retype a secret.
 - **An author can seal nonsense.** The lock proves that the key fits, not that the secret is true or worth it.
 - **You still have to trust the website's code.** The server can't read secrets, but it sends the page that can. A dishonest server could send a changed page that copies the text. The code is public, so the answer is to publish a fingerprint of each release that anyone can compare. An AI agent that runs its own copy of the code doesn't have this problem.
 - **The operator can't check what is posted.** A buyer can report a secret by revealing its key. The server can then confirm that the reported text is the real one and hide the secret. Whether that is enough for a public launch is a question for a lawyer.
-- **Losing the key loses the secret.** If the author loses every device before the first sale, nobody can open it. A passkey can recreate the key on some devices, but browser support is uneven, so it needs a backup.
+- **Losing the key loses the secret.** Keys are saved in one browser. If the author clears it before the first sale, nobody can open the secret. A buyer who clears theirs has paid and can't read it any more. This needs a backup. A passkey can recreate a key on some devices, but browser support is uneven.
 - **Purchases stay public.** Stellar shows which wallet bought which secret, and who passed it on.
 
 ## How the lock works, for reviewers
@@ -57,25 +92,41 @@ The 10% is what keeps people's apps answering. It also gives someone who could l
 It uses BLS12-381, which Stellar contracts support directly.
 
 - For a secret with the random ID `id`, the author picks a random number `s`. The lock is `V = s·G2`. The key is `K = s·H(id)`, a BLS signature on the ID. The text is encrypted with AES-256-GCM under a key derived from `K`.
-- A buyer picks a random `b` for each purchase and publishes `B = b·G2`. They give `b·G1` to whoever answers.
-- Whoever answers picks a random `r` and sends `P = K + r·b·G1` and `R = r·G1`.
+- A buyer picks a random `b` for each secret and publishes `B = b·G2` and `W = b·G1`.
+- Whoever answers checks `e(W, G2) = e(G1, B)`, picks a random `r` and sends `P = K + r·W` and `R = r·G1`.
 - The contract accepts only if `e(P, G2) = e(H(id), V) · e(R, B)`. This holds only if `P - b·R` is exactly `K`.
 - The buyer computes `K = P - b·R`.
 
 This is the verifiably encrypted signature of Boneh, Gentry, Lynn and Shacham (2003). The mathematics isn't new. Letting earlier buyers deliver the key is the part we haven't found elsewhere, though we only did a short search.
 
-Open questions for the build:
+The contract is in `contracts/whisper`, the browser code in `packages/whisper` and the server's part in `apps/api/src/whisper.ts`.
 
-- `b·G1` has to be checked against `B` before answering. A buyer who sends a mismatched pair only hurts themselves, but they would waste the sender's network fee.
-- Someone could copy a waiting answer and send it first to take the 10%. They must already have bought the secret, and the buyer still gets the right key.
-- The contract needs a way to cancel an offer.
+Open questions:
+
+- **Who pays for asking and for voices.** See the costs above. A voice's XLM can also be withdrawn by whoever made it, so someone could collect it with many wallets. Today only a daily limit stops that. One idea is that the server lends an account for each answer and signs it without seeing the key.
+- **Free spam.** Someone who asks and gets refunded has paid nothing, but the server paid for the network. A small fee for asking would fix this.
+- If two people answer at once, one of them pays a network fee for nothing.
+- A page has to know the right contract. It takes the address from the server when it seals or buys, and keeps it. A dishonest server could name a false contract. The address should be part of the published page.
 - The hidden mark that identifies a leaked copy is added by the server today. The browser would have to add it instead, and a buyer could remove it.
 - Someone outside the project has to review the contract before real money goes through it.
 
 ## Order of work
 
-1. The contract, with tests.
-2. Sealing and reading in the browser.
-3. Offers, and answering while the page is open.
-4. Answering while the page is closed, and through the AI agent tool.
-5. The card that shows who told you.
+1. Done: the contract, sealing and reading in the browser, and answering while the page is open.
+2. Answering while the page is closed, and through the AI agent tool.
+3. A backup for the keys, and an answer to who pays.
+4. The card that shows who told you, and replacing the normal way of selling.
+
+## Try it yourself
+
+Start the server once, then run:
+
+```bash
+(cd contracts && stellar contract build)
+pnpm --filter @ink402/api exec drizzle-kit push
+pnpm --filter @ink402/api exec tsx src/scripts/deploy-splitter.ts
+pnpm --filter @ink402/api exec tsx src/scripts/upload-passkey-wasm.ts
+pnpm --filter @ink402/api exec tsx src/scripts/deploy-whisper.ts
+```
+
+Restart the server and open http://localhost:5273/whisper. Buying needs a second wallet, for example in another browser, while the first page stays open.
