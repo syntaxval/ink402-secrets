@@ -1,6 +1,6 @@
 # The design of the app
 
-Approved on 2026-12-27: the twelve notes. The screens around them are a sketch. Nothing here is connected to the real app yet.
+Approved on 2026-12-27: the twelve notes and the screens around them. This folder is the sketch. The app has its own version of the code in `apps/web/src/notes` and `apps/web/src/components/notes`, so change things there.
 
 Open these two files in a browser:
 
@@ -14,7 +14,7 @@ Open these two files in a browser:
 - A design name and a seed number are enough to draw a note the same way for everyone.
 - The ink mark is folded twice, so it mirrors both ways. Marks that mirror once kept looking like insects and people.
 - On a phone, an opened book shows only the written page. Otherwise the writing is too small to read.
-- About 650 characters fit on every design. The app allows 2,000 today, so that limit has to change or long secrets need a second page.
+- About 650 characters fit on every design, so that is the limit in the app.
 - In the sketch, each note has its own ink mark. In the app, the mark belongs to the author.
 
 ## Files

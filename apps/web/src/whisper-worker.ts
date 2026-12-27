@@ -117,8 +117,8 @@ function describe(outcome: Outcome, secret: string) {
 
 async function openPage() {
   const tabs = await worker.clients.matchAll({ type: "window", includeUncontrolled: true });
-  const open = tabs.find((tab) => new URL(tab.url).pathname === "/whisper");
-  await (open ? open.focus() : worker.clients.openWindow("/whisper"));
+  const open = tabs.find((tab) => new URL(tab.url).pathname === "/");
+  await (open ? open.focus() : worker.clients.openWindow("/#/mine"));
 }
 
 function sleep(ms: number) {

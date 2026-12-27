@@ -67,7 +67,7 @@ After pulling changes, run `pnpm --filter @ink402/api exec drizzle-kit push` to 
 The server creates two wallets on its first start and when you deploy the splitter.
 
 - The **relayer** pays the network fees, so users don't need XLM. The server needs its key to do that.
-- The **treasury** receives the 2% sale fee and the $0.02 posting fee. On the whisper test page it receives the network fees that authors and buyers pay. The server only needs its address.
+- The **treasury** receives the 2% sale fee and the $0.02 posting fee. For notes it receives the network fees that authors and buyers pay. The server only needs its address.
 
 Their keys are locked before they go into the database. The lock key is in `INK402_LOCK_KEY` (64 hex characters) or, without that, in `~/.ink402-secrets/lock-key`, which the server creates. Back it up, and don't store it next to database backups. Without it, nobody can open the wallets again. `INK402_LOCK_KEY_FILE` changes where the file is.
 
@@ -79,7 +79,7 @@ Keys saved by older versions are locked on the next start. Old backups may still
 
 The server saves each payment before sending it to Stellar. If it stops halfway, it checks the payment again on the next start and gives the buyer their secret.
 
-Whoever runs the server can read every secret that is sold the normal way. The test page at `/whisper` works without that. See `docs/whisper-lock.md`.
+The notes at `/` are locked so that the server can't read them. See `docs/whisper-lock.md`. The old way of selling is still at `/old`, and whoever runs the server can read every secret that is sold there.
 
 ## The AI agent tool
 

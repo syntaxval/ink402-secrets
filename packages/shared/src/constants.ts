@@ -21,6 +21,26 @@ export const SECRET_LIMITS = {
   maxPriceUsdc: 10_000,
 } as const;
 
+/** The app hands out one of these for each secret. `apps/web/src/notes/designs.ts` draws them. */
+export const NOTE_DESIGNS = [
+  "school",
+  "graph",
+  "song",
+  "cotton",
+  "airmail",
+  "washi",
+  "map",
+  "bank",
+  "night",
+  "fern",
+  "marble",
+  "gold",
+] as const;
+export type NoteDesignId = (typeof NOTE_DESIGNS)[number];
+
+/** What fits on a note and next to it. */
+export const NOTE_LIMITS = { titleChars: 60, secretChars: 650, lines: 14 } as const;
+
 /** What an author pays to put one secret on the wall. It keeps spam out. */
 export const POSTING_FEE_USDC = "0.02";
 

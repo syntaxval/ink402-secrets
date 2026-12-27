@@ -27,13 +27,28 @@ export interface Storage {
   change(key: string, change: (value: string | null) => string): Promise<void>;
 }
 
-export interface ListedSecret {
+/** How a note looks. Both are null for secrets from before there were notes. */
+export interface Look {
+  design: string | null;
+  seed: number | null;
+}
+
+export interface ListedSecret extends Look {
   id: string;
   contractId: string;
   title: string;
   author: string;
   /** In units of 0.0000001 USDC. */
   price: string;
+  /** How many people bought it and have the key. */
+  buyers: number;
+}
+
+/** A secret this wallet wrote or paid for, as the server tells it. */
+export interface OwnSecret extends ListedSecret {
+  status: "wrote" | "waiting" | "told";
+  /** This wallet's place among the people who know it. The author has 0. */
+  number: number | null;
 }
 
 /** What the server asks for sending a transaction, in units of 0.0000001 USDC. */
@@ -95,12 +110,27 @@ export class Person {
     return this.api("GET", "/api/whisper/secrets");
   }
 
+  /** Everything this wallet wrote or paid for. */
+  async own(): Promise<OwnSecret[]> {
+    const { secrets } = await this.api<{ secrets: OwnSecret[] }>(
+      "GET",
+      `/api/whisper/own/${this.wallet.address}`,
+    );
+    return secrets;
+  }
+
   async fees(): Promise<Fees> {
     return this.api("GET", `/api/whisper/fees/${this.wallet.address}`);
   }
 
   /** `fees` must be what the person saw, because that is what they agree to. */
-  async seal(title: string, text: string, price: bigint, fees: Fees): Promise<string> {
+  async seal(
+    title: string,
+    text: string,
+    price: bigint,
+    fees: Fees,
+    look?: { design: string; seed: number },
+  ): Promise<string> {
     const { contractId } = await this.list();
     if (!contractId) throw new Error("The whisper contract isn't deployed yet");
     const sealed = await sealText(text, this.wallet.master, contractId);
@@ -120,6 +150,7 @@ export class Person {
       title,
       box,
       authorization,
+      ...look,
     });
     return id;
   }

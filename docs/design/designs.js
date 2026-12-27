@@ -7,18 +7,18 @@ const letter = { fold: 'letter', w: 1, h: 1.4 }, half = { fold: 'half', w: 1, h:
 
 // Each entry is one finished design. Nothing here is offered to the person as a setting.
 export const NOTES = [
-  { id: 'school', name: 'School page', line: 'Blue ruled, with a red margin.', stage: '#2b48cf', ...letter, paper: '#fbf9f1', ink: '#1b2a6b', font: 'a' },
+  { id: 'school', name: 'School page', line: 'Blue ruled, with a red margin.', stage: '#5268a8', ...letter, paper: '#fbf9f1', ink: '#1b2a6b', font: 'a' },
   { id: 'graph', name: 'Graph paper', line: 'Fine grid, soft pencil.', stage: '#d5dad9', ...half, paper: '#f7f8f4', ink: '#3b3d42', font: 'c' },
-  { id: 'song', name: 'Song sheet', line: 'Your words, set under a melody.', stage: '#7c2a24', ...book, paper: '#f5ecd9', ink: '#241a16', font: 'd' },
+  { id: 'song', name: 'Song sheet', line: 'Your words, set under a melody.', stage: '#8c544c', ...book, paper: '#f5ecd9', ink: '#241a16', font: 'd' },
   { id: 'cotton', name: 'White cotton', line: 'Pressed deep into thick, torn-edge paper.', stage: '#e6e3de', ...letter, paper: '#fdfcfa', ink: '#4a4744', font: 'print', deckle: 1 },
-  { id: 'airmail', name: 'Airmail', line: 'Thin blue paper, typed.', stage: '#cf4a2c', ...letter, paper: '#dbe8f0', ink: '#20304f', font: 'type' },
-  { id: 'washi', name: 'Washi', line: 'Long fibres and flecks of gold.', stage: '#3d463c', ...half, paper: '#f4ecdc', ink: '#231f1c', font: 'b', deckle: 1, foil: 1 },
-  { id: 'map', name: 'Survey map', line: 'Contours of a place that does not exist.', stage: '#c99a45', ...book, paper: '#eef0e2', ink: '#33402f', font: 'c' },
-  { id: 'bank', name: 'Banknote', line: 'Engraved line by line.', stage: '#1d4a3c', ...letter, paper: '#eaf1e6', ink: '#17392f', font: 'b' },
+  { id: 'airmail', name: 'Airmail', line: 'Thin blue paper, typed.', stage: '#b9654f', ...letter, paper: '#dbe8f0', ink: '#20304f', font: 'type' },
+  { id: 'washi', name: 'Washi', line: 'Long fibres and flecks of gold.', stage: '#667063', ...half, paper: '#f4ecdc', ink: '#231f1c', font: 'b', deckle: 1, foil: 1 },
+  { id: 'map', name: 'Survey map', line: 'Contours of a place that does not exist.', stage: '#cdb07a', ...book, paper: '#eef0e2', ink: '#33402f', font: 'c' },
+  { id: 'bank', name: 'Banknote', line: 'Engraved line by line.', stage: '#4c6f62', ...letter, paper: '#eaf1e6', ink: '#17392f', font: 'b' },
   { id: 'night', name: 'Night', line: 'Silver on deep blue.', stage: '#b4bfd2', ...half, paper: '#141d3a', ink: '#dfe5ee', font: 'a', foil: 1, metal: [218, 226, 238] },
   { id: 'fern', name: 'Sun print', line: 'A fern, left on blue paper in the sun.', stage: '#dadfe0', ...book, paper: '#12406f', ink: '#174a7c', font: 'd', deckle: 1, rare: 1 },
   { id: 'marble', name: 'Marbled', line: 'Combed by hand, never twice the same.', stage: '#e2d3bd', ...book, paper: '#f8f1e2', ink: '#5a1f22', font: 'a', rare: 1 },
-  { id: 'gold', name: 'Gold leaf', line: 'Black paper, real shine.', stage: '#ab9063', ...letter, paper: '#151413', ink: '#e2b765', font: 'd', foil: 1, metal: [255, 200, 105], rare: 1 },
+  { id: 'gold', name: 'Gold leaf', line: 'Black paper, real shine.', stage: '#b5a07c', ...letter, paper: '#151413', ink: '#e2b765', font: 'd', foil: 1, metal: [255, 200, 105], rare: 1 },
 ];
 
 function wrap(g, text, max) { const out = []; for (const para of text.split('\n')) { let l = ''; for (const w of para.split(' ')) { const t = l ? `${l} ${w}` : w; if (g.measureText(t).width > max && l) { out.push(l); l = w; } else l = t; } out.push(l); } return out; }

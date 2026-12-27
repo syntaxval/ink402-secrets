@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { SECRET_LIMITS, usdcToAtomicUnits } from "@ink402/shared";
 import { WhisperContract } from "@ink402/whisper";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
-import { and, desc, eq, inArray, isNotNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { Ink402Db } from "./db/client.js";
 import { userProfiles, whisperAsks, whisperSecrets } from "./db/schema.js";
 import { xlmPriceUsd } from "./lib/xlm-price.js";
@@ -30,6 +30,18 @@ const GIVE_UP_AFTER_MS = 10 * 60_000;
 const SECONDS_PER_LEDGER = 5;
 
 const MAX_BOX_BYTES = 9 * 1024;
+
+/** What the page may know about a secret. */
+const LISTED = {
+  id: whisperSecrets.id,
+  contractId: whisperSecrets.contractId,
+  title: whisperSecrets.title,
+  author: whisperSecrets.author,
+  price: whisperSecrets.price,
+  design: whisperSecrets.design,
+  seed: whisperSecrets.seed,
+  buyers: sql<number>`(select count(*)::int from ${whisperAsks} where ${whisperAsks.secretId} = ${whisperSecrets.id} and ${whisperAsks.status} = 'told')`,
+};
 
 type SecretRow = typeof whisperSecrets.$inferSelect;
 type AskRow = typeof whisperAsks.$inferSelect;
@@ -232,18 +244,55 @@ export class WhisperService {
   async list() {
     const contractId = await this.contractId();
     const secrets = await this.db
-      .select({
-        id: whisperSecrets.id,
-        contractId: whisperSecrets.contractId,
-        title: whisperSecrets.title,
-        author: whisperSecrets.author,
-        price: whisperSecrets.price,
-      })
+      .select(LISTED)
       .from(whisperSecrets)
       .where(eq(whisperSecrets.sealed, true))
       .orderBy(desc(whisperSecrets.createdAt))
       .limit(100);
     return { contractId, secrets };
+  }
+
+  /** Everything a wallet wrote or paid for. It's a hint, because the page checks on Stellar. */
+  async own(wallet: string) {
+    const [wrote, bought] = await Promise.all([
+      this.db
+        .select({ ...LISTED, at: whisperSecrets.createdAt })
+        .from(whisperSecrets)
+        .where(and(eq(whisperSecrets.author, wallet), eq(whisperSecrets.sealed, true)))
+        .orderBy(desc(whisperSecrets.createdAt))
+        .limit(500),
+      this.db
+        .select({
+          ...LISTED,
+          at: whisperAsks.createdAt,
+          status: whisperAsks.status,
+          number: whisperAsks.number,
+        })
+        .from(whisperAsks)
+        .innerJoin(whisperSecrets, eq(whisperSecrets.id, whisperAsks.secretId))
+        .where(and(eq(whisperAsks.buyer, wallet), ne(whisperAsks.status, "sending")))
+        .orderBy(desc(whisperAsks.createdAt))
+        .limit(500),
+    ]);
+    return [...wrote.map((row) => ({ ...row, status: "wrote", number: 0 })), ...bought].sort(
+      (a, b) => b.at.getTime() - a.at.getTime(),
+    );
+  }
+
+  /** The first people who bought a secret, in order. The page draws each one's ink mark. */
+  async knowers(id: string) {
+    return this.db
+      .select({ wallet: whisperAsks.buyer, number: whisperAsks.number })
+      .from(whisperAsks)
+      .where(
+        and(
+          eq(whisperAsks.secretId, id),
+          eq(whisperAsks.status, "told"),
+          isNotNull(whisperAsks.number),
+        ),
+      )
+      .orderBy(asc(whisperAsks.number))
+      .limit(200);
   }
 
   async find(id: string): Promise<SecretRow | null> {
@@ -260,7 +309,10 @@ export class WhisperService {
       .limit(200);
   }
 
-  async seal(body: { author: string; title: string; box: string; authorization: string }) {
+  async seal(
+    body: { author: string; title: string; box: string; authorization: string },
+    look: { design: string; seed: number } | null,
+  ) {
     const contractId = await this.contractId();
     if (!contractId) throw new WhisperRequestError("The whisper contract isn't deployed yet");
     const request = readSealRequest(body);
@@ -270,7 +322,7 @@ export class WhisperService {
     // finds the secret on Stellar and publishes it.
     const added = await this.db
       .insert(whisperSecrets)
-      .values({ id, contractId, title, author, price, box })
+      .values({ id, contractId, title, author, price, box, ...look })
       .onConflictDoNothing()
       .returning();
     if (added.length === 0) throw new WhisperRequestError("This secret is already here");
@@ -311,6 +363,11 @@ export class WhisperService {
         contract.tellOperation(id, buyer, teller, { key, hint }),
       );
       await this.setStatus({ secretId: id, buyer }, "told");
+      // Only the ink marks need it, so an answer still counts without it.
+      await contract
+        .knower(id, buyer)
+        .then((knower) => knower && this.saveNumber({ secretId: id, buyer }, knower.number))
+        .catch((err) => logFailure("number", id, err));
       return { txHash };
     } catch (err) {
       throw explain(err, "tell");
@@ -343,6 +400,16 @@ export class WhisperService {
       { id, contractId, buyer, title },
       Math.max(0, ask.until - ledger) * SECONDS_PER_LEDGER,
     );
+  }
+
+  private async saveNumber(
+    { secretId, buyer }: Pick<AskRow, "secretId" | "buyer">,
+    number: number,
+  ) {
+    await this.db
+      .update(whisperAsks)
+      .set({ number })
+      .where(and(eq(whisperAsks.secretId, secretId), eq(whisperAsks.buyer, buyer)));
   }
 
   /** True if it changed something. */
@@ -402,8 +469,10 @@ export class WhisperService {
   private async checkAsk(row: AskRow, contractId: string) {
     const here = and(eq(whisperAsks.secretId, row.secretId), eq(whisperAsks.buyer, row.buyer));
     const contract = new WhisperContract(contractId);
-    if (await contract.knower(row.secretId, row.buyer)) {
+    const knower = await contract.knower(row.secretId, row.buyer);
+    if (knower) {
       await this.setStatus(row, "told");
+      await this.saveNumber(row, knower.number);
       return;
     }
     const [ledger, ask] = await Promise.all([

@@ -1,3 +1,4 @@
+import { NOTE_DESIGNS } from "@ink402/shared";
 import { type Context, Hono } from "hono";
 import { checkSecretText } from "../lib/secret-text.js";
 import { isPushAddress, type PushSender } from "../push.js";
@@ -7,6 +8,7 @@ const ADDRESS = /^[CG][A-Z2-7]{55}$/;
 const SECRET_ID = /^[0-9a-f]{64}$/;
 const POINT = /^[0-9a-f]{192}$/;
 const MAX_AUTHORIZATION_CHARS = 16 * 1024;
+const MAX_SEED = 2 ** 31 - 1;
 
 async function readFields<K extends string>(c: Context, names: K[]): Promise<Record<K, string>> {
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -19,6 +21,17 @@ async function readFields<K extends string>(c: Context, names: K[]): Promise<Rec
     fields[name] = value.trim();
   }
   return fields;
+}
+
+/** How the author's note looks. Scripts don't send one. */
+async function readLook(c: Context): Promise<{ design: string; seed: number } | null> {
+  const { design, seed } = (await c.req.json()) as { design?: unknown; seed?: unknown };
+  if (design === undefined && seed === undefined) return null;
+  const known = NOTE_DESIGNS.find((id) => id === design);
+  if (!known || !Number.isInteger(seed) || Number(seed) < 0 || Number(seed) > MAX_SEED) {
+    throw new WhisperRequestError("This note's design doesn't exist");
+  }
+  return { design: known, seed: Number(seed) };
 }
 
 function requireAddress(value: string) {
@@ -37,6 +50,17 @@ export function createWhisperRouter(service: WhisperService | null, push: PushSe
   router.get("/secrets/:id", async (c) => {
     const secret = await service.find(c.req.param("id"));
     return secret ? c.json({ box: secret.box }) : c.json({ error: "There is no such secret" }, 404);
+  });
+
+  router.get("/secrets/:id/knowers", async (c) =>
+    c.json({ knowers: await service.knowers(c.req.param("id")) }),
+  );
+
+  router.get("/own/:wallet", async (c) => {
+    const wallet = c.req.param("wallet");
+    requireAddress(wallet);
+    c.header("Cache-Control", "no-store");
+    return c.json({ secrets: await service.own(wallet) });
   });
 
   router.get("/waiting", async (c) => c.json({ waiting: await service.waiting() }));
@@ -84,7 +108,7 @@ export function createWhisperRouter(service: WhisperService | null, push: PushSe
     if (body.authorization.length > MAX_AUTHORIZATION_CHARS) {
       throw new WhisperRequestError("This authorization is too long");
     }
-    return c.json(await service.seal(body), 201);
+    return c.json(await service.seal(body, await readLook(c)), 201);
   });
 
   router.post("/asks", async (c) => {

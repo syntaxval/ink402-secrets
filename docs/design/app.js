@@ -98,19 +98,18 @@ async function start() {
   };
   const offer = () => { const d = draft.design; bar(d.name, `${d.line}${d.rare ? ' Rare, about 1 in 20.' : ''}`, ['Deal me another', () => deal()], ['Fold and sell', sell, true]); note(`costs ${usd(FEE)}`); };
   const sell = async () => {
-    const v = visit, s = draft; balance -= FEE; money(); bar('Folding', 'Only you can open it now.'); await turn(0); items.unshift(s); mine.unshift(s); draft = null; $('#form').reset(); $('#form').text.style.height = ''; addTile(s); shoot(s); if (v !== visit) return;
-    const done = () => bar('It’s for sale', 'When someone pays, this device passes it on, even with the page closed.', ['See it with the others', () => (location.hash = '#/'), true]);
-    bar('It’s for sale', 'You are the only one who knows, so this device has to pass it on to the first buyer. Allow notifications and you can close the page.', ['Allow notifications', done, true], ['Later', () => (location.hash = '#/')]);
+    const v = visit, s = draft; balance -= FEE; money(); bar('Folding', 'Only you can open it now.'); await turn(0); items.unshift(s); mine.unshift(s); draft = null; $('#form').reset(); $('#form').text.style.height = ''; shoot(s); if (v !== visit) return;
+    const done = () => bar('It’s for sale', 'When someone pays, this device passes it on, even with the page closed.', ['See my notes', () => (location.hash = '#/mine'), true]);
+    bar('It’s for sale', 'You are the only one who knows, so this device has to pass it on to the first buyer. Allow notifications and you can close the page.', ['Allow notifications', done, true], ['Later', () => (location.hash = '#/mine')]);
   };
 
   // ---- the wall
   const shots = new Stage(document.createElement('canvas'), { preserve: true }), Z = 640, ZH = 800; shots.min = 3.4; shots.size(Z, ZH, 1); let line = Promise.resolve();
-  const tileOf = (s, where) => { const own = where === 'mine', b = el('a', { href: `#/note/${s.id}`, className: light(s.design.stage) ? '' : 'dark' }, el('canvas', { width: Z, height: ZH }), el('canvas', { width: Z, height: ZH }), el('span', {}, el('b', { textContent: s.title }), el('i', { textContent: own ? (s.mine === 'wrote' ? 'You wrote this' : `You are the ${nth(s.number)} to know`) : s.mine ? (s.mine === 'wrote' ? 'Yours' : 'You know this') : `${usd(s.price)}   ${people(s.know)}` }))); b.style.background = s.design.stage; b.dataset.id = s.id; return b; };
+  const tileOf = (s, where) => { const own = where === 'mine', b = el('a', { href: `#/note/${s.id}`, className: light(s.design.stage) ? '' : 'dark' }, el('canvas', { width: Z, height: ZH }), el('canvas', { width: Z, height: ZH }), el('span', {}, el('b', { textContent: s.title }), el('i', { textContent: own ? (s.mine === 'wrote' ? 'You wrote this' : `You are the ${nth(s.number)} to know`) : `${usd(s.price)}   ${people(s.know)}` }))); b.style.background = s.design.stage; b.dataset.id = s.id; return b; };
   const paste = (s) => { for (const t of document.querySelectorAll(`.grid a[data-id="${s.id}"]`)) { const c = t.querySelectorAll('canvas'); s.shots?.forEach((k, i) => c[i].getContext('2d').drawImage(k, 0, 0)); if (s.shots) t.classList.add('in'); } };
   // Photographs a note folded, and again with its flap lifted for when someone points at it.
   const shoot = (s) => (line = line.then(async () => { if (s.shots) return paste(s); await wait(20); const n = new Note(s.design, s.seed, '', shots.env, 8); shots.root.add(n.group); shots.color.set(s.design.stage); shots.insets = { top: 0.06, bottom: 0.335, side: 0.13 }; const size = n.size.slice(); s.shots = [0, 0.17].map((o) => { n.pose(o); n.group.rotation.z = n.tilt * (o ? 0.6 : 1); shots.render(size); const c = el('canvas', { width: Z, height: ZH }); c.getContext('2d').drawImage(shots.r.domElement, 0, 0); return c; }); shots.root.remove(n.group); n.dispose(); paste(s); }));
-  const addTile = (s) => { $('#all').prepend(tileOf(s)); };
-  const fill = () => { $('#all').replaceChildren(...items.map((s) => tileOf(s))); $('#own').replaceChildren(...mine.map((s) => tileOf(s, 'mine'))); $('#none').hidden = mine.length > 0; items.forEach(paste); };
+  const fill = () => { $('#all').replaceChildren(...items.filter((s) => !s.mine).map((s) => tileOf(s))); $('#own').replaceChildren(...mine.map((s) => tileOf(s, 'mine'))); $('#none').hidden = mine.length > 0; items.forEach(paste); };
   const money = () => { $('#money').textContent = usd(balance); };
 
   // ---- moving between screens

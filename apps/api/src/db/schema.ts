@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   index,
+  integer,
   jsonb,
   pgTable,
   primaryKey,
@@ -166,6 +167,9 @@ export const whisperSecrets = pgTable("whisper_secrets", {
   price: text("price").notNull(),
   /** The scrambled text, in hex. */
   box: text("box").notNull(),
+  /** How the note looks. Old secrets don't have it, so the page picks something for them. */
+  design: text("design"),
+  seed: integer("seed"),
   /** False until the server has seen the secret on Stellar. */
   sealed: boolean("sealed").default(false).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -193,6 +197,8 @@ export const whisperAsks = pgTable(
       .references(() => whisperSecrets.id, { onDelete: "cascade" }),
     buyer: text("buyer").notNull(),
     status: text("status").notNull(),
+    /** The buyer's place among the people who know the secret, from Stellar. The author has 0. */
+    number: integer("number"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [primaryKey({ columns: [table.secretId, table.buyer] })],

@@ -1,8 +1,16 @@
 import { createHash } from "node:crypto";
 import { Address, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
-import { feeFor, mostCoveredBy, readAskRequest, readSealRequest } from "./whisper.js";
+import type { PushSender } from "./push.js";
+import { createWhisperRouter } from "./routes/whisper.js";
+import {
+  feeFor,
+  mostCoveredBy,
+  readAskRequest,
+  readSealRequest,
+  type WhisperService,
+} from "./whisper.js";
 
 const contractId = "CDEQANQ4DBUUBGQF3ASIA7JD66LEIJ5RLTM5X6P2J2QSBMTI3WTQT3EL";
 const author = Keypair.random().publicKey();
@@ -87,5 +95,38 @@ describe("without Stellar", () => {
   it("says that there is no whisper contract", async () => {
     const response = await createApp({ mode: "simulated" }).request("/api/whisper/secrets");
     expect(await response.json()).toEqual({ contractId: null, secrets: [] });
+  });
+});
+
+describe("the look of a note", () => {
+  async function send(look: object) {
+    const seal = vi.fn(async (..._: unknown[]) => ({ id }));
+    const router = createWhisperRouter({ seal } as unknown as WhisperService, {} as PushSender);
+    const response = await router.request("/secrets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ author, title: "A title", box, authorization: "AAAA", ...look }),
+    });
+    return { status: response.status, saved: seal.mock.calls[0]?.[1] };
+  }
+
+  it("is saved with the secret, and may be missing", async () => {
+    const look = { design: "marble", seed: 7 };
+    expect(await send(look)).toEqual({ status: 201, saved: look });
+    expect(await send({})).toEqual({ status: 201, saved: null });
+  });
+
+  it("has to exist", async () => {
+    const wrong = [
+      { design: "glitter", seed: 7 },
+      { design: "marble" },
+      { seed: 7 },
+      { design: "marble", seed: -1 },
+      { design: "marble", seed: 1.5 },
+      { design: "marble", seed: 2 ** 31 },
+    ];
+    for (const look of wrong) {
+      expect(await send(look)).toEqual({ status: 400, saved: undefined });
+    }
   });
 });

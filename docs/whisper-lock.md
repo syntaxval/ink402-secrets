@@ -1,6 +1,6 @@
 # The whisper lock
 
-Status: a small version works on Stellar testnet, tried on 2026-12-26. The normal way of selling is unchanged. The test page is at `/whisper` and nothing links to it.
+Status: a small version works on Stellar testnet, tried on 2026-12-27. The app at `/` uses it for everything, with test money. The old way of selling is still at `/old`.
 
 ## The idea
 
@@ -42,6 +42,14 @@ When a buyer passes a secret on, they get 10% and the author gets 90%. When the 
 The 10% is what keeps people's apps answering. It also gives someone who could leak a secret for free a reason to pass it on through the app.
 
 The last check is there because the server sends the answers, so that nobody needs XLM. A dishonest server could keep an answer, read it as the buyer, and let the money go back. It can do that once to each person before their page stops and says so. An earlier version prevented this by giving everyone a Stellar account of their own, but that cost about 23 cents per person. Whoever runs the website could also change its code, so this adds little to what visitors already have to trust. Someone who runs their own copy of the code can send answers without the server.
+
+## The notes
+
+Every secret is a folded paper note. The server stores the name of its design and a seed number, and every browser draws the same note from them. Both are public and say nothing about the text.
+
+The mark on a note is made from the author's wallet address, so all notes of one wallet have the same mark. While a buyer waits, the page shows the marks of the people who know, and then which of them answered. Stellar shows the same to anyone.
+
+A note holds 650 characters. The server accepts longer texts from other programs, and "Show plain text" always shows all of it.
 
 ## Selling while the page is closed
 
@@ -143,7 +151,7 @@ What the operator still pays:
 - **You still have to trust the website's code.** The server can't read secrets, but it sends the page that can. A dishonest server could send a changed page that copies the text. The code is public, so the answer is to publish a fingerprint of each release that anyone can compare. An AI agent that runs its own copy of the code doesn't have this problem.
 - **The operator can't check what is posted.** A buyer can report a secret by revealing its key. The server can then confirm that the reported text is the real one and hide the secret. Whether that is enough for a public launch is a question for a lawyer.
 - **Losing the 12 words can lose everything.** If someone loses the words and also clears their browser, their secrets are gone. If they had no passkey, the money is gone too.
-- **A page only looks at the 100 newest secrets.** Someone who gets their wallet back doesn't see older ones on the test page yet.
+- **The wall only shows the 100 newest secrets.** "Mine" shows everything a wallet wrote or bought, up to 500 of each. That list comes from the server, so a dishonest one could leave some out.
 - **Purchases stay public.** Stellar shows which wallet bought which secret, and who passed it on.
 
 ## How the lock works, for reviewers
@@ -172,7 +180,7 @@ Open questions:
 1. Done: the contract, sealing and reading in the browser, and answering while the page is open.
 2. Done: answering while the page is closed. Next: answering through the AI agent tool.
 3. Done: 12 words that bring back the wallet and every key.
-4. The card that shows who told you, and replacing the normal way of selling.
+4. Done: the notes, which show who told you. Next: removing the old way of selling.
 
 ## Try it yourself
 
@@ -187,7 +195,7 @@ pnpm --filter @ink402/api exec tsx src/scripts/deploy-whisper.ts
 pnpm --filter @ink402/api exec tsx src/scripts/pay-code-rent.ts
 ```
 
-Start the server again and open http://localhost:5273/whisper. Buying needs a second person. Open the same address in a private window, or in another browser, and keep both windows open. No passkey is needed. To sell while the page is closed, click "Pass on secrets while closed" in the normal window first.
+Start the server again and open http://localhost:5273. Buying needs a second person. Open the same address in a private window, or in another browser, and keep both windows open. No passkey is needed. To sell while the page is closed, click "Allow notifications" in the normal window first.
 
 If `docker compose` isn't installed, this starts the same database:
 
