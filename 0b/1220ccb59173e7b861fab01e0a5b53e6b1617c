@@ -1,0 +1,101 @@
+README.md
+  s_18af36afbb9b32::t_bf0d8a32a9108a 70,82
+apps/api/src/db/schema.ts
+  s_18af36afbb9b32::t_cc0845574e3ed6 5,170-172,200-201
+apps/api/src/routes/whisper.ts
+  s_18af36afbb9b32::t_75e191a91fe440 1,11,26-36,55-65,111
+apps/api/src/whisper.test.ts
+  s_18af36afbb9b32::t_e07e6c5c98a509 3,5-13,100-132
+apps/api/src/whisper.ts
+  s_18af36afbb9b32::t_e704f00568e8fc 5,34-45,247,255-297,312-315,325,366-370,405-414,472-473,475
+apps/web/index.html
+  s_18af36afbb9b32::t_3d44de043d536a 2,5,10,12
+apps/web/src/components/notes/FoldScreen.tsx
+  s_18af36afbb9b32::t_399ae0107ba34d 1-165
+apps/web/src/components/notes/InkMark.tsx
+  s_18af36afbb9b32::t_66df0c3da20842 1-17
+apps/web/src/components/notes/MineScreen.tsx
+  s_18af36afbb9b32::t_fed0b09b04da21 1-116
+apps/web/src/components/notes/NoteGrid.tsx
+  s_18af36afbb9b32::t_6ae5982398e65a 1-74
+apps/web/src/components/notes/NoteScreen.tsx
+  s_18af36afbb9b32::t_12fef99597d089 1-9,18-19,21,23-25,28-62,65-67,70-83,85-87,89-106,108-110,112-123,125,127-136,139-159,161-225,229-230,233-240,242,244-251,253-265,267,269-278,280-281,285-288,290-291,293-294,296-297,299-303,305-354,356-366,369-370
+apps/web/src/components/notes/NotesApp.tsx
+  s_18af36afbb9b32::t_89d2bd17077e1f 1-242
+apps/web/src/components/notes/WalletDialog.tsx
+  s_18af36afbb9b32::t_dc8ff79eee5bb0 2-4,6-17,19-39,41,45,47-51,53,57-58,62-63,65-66,68-69,73,75,84-105,109,113-114,122-143
+apps/web/src/components/notes/WriteScreen.tsx
+  s_18af36afbb9b32::t_2c104fe4600d77 1-106
+apps/web/src/components/notes/notes.css
+  s_18af36afbb9b32::t_ff5a1e86655b35 1-643
+apps/web/src/components/notes/stage.tsx
+  s_18af36afbb9b32::t_e108a5084f87ab 1-145
+apps/web/src/components/notes/use-pass-on.ts
+  s_18af36afbb9b32::t_b844f88bc16b4a 1-21
+apps/web/src/components/notes/words.ts
+  s_18af36afbb9b32::t_f219de9828708c 1-20
+apps/web/src/lib/use-answers.ts
+  s_18af36afbb9b32::t_37c1ddd6ca9831 1-35
+apps/web/src/main.tsx
+  s_18af36afbb9b32::t_c479e8a85b20f2 11-24,34-36
+apps/web/src/notes/art.ts
+  s_18af36afbb9b32::t_5326f27211f41e 1-381
+apps/web/src/notes/designs.ts
+  s_18af36afbb9b32::t_d963befe520471 1-185
+apps/web/src/notes/director.ts
+  s_18af36afbb9b32::t_715f78f2983920 1-222
+apps/web/src/notes/drawing.ts
+  s_18af36afbb9b32::t_a7d34aa50ef1ad 1-114
+apps/web/src/notes/folded-note.ts
+  s_18af36afbb9b32::t_234ac83c2656fa 1-217
+apps/web/src/notes/paint.ts
+  s_18af36afbb9b32::t_b220deb5def7e6 1-534
+apps/web/src/notes/photos.ts
+  s_18af36afbb9b32::t_04b081c550f67b 1-67
+apps/web/src/notes/sheet.ts
+  s_18af36afbb9b32::t_8d8ea9ceaf5dcd 1-353
+apps/web/src/notes/table.ts
+  s_18af36afbb9b32::t_e5c0168c76ec11 1-165
+apps/web/src/whisper-worker.ts
+  s_18af36afbb9b32::t_88fe195dd4a9f9 120-121
+biome.json
+  s_18af36afbb9b32::t_b8a605258978b2 29-44
+docs/design/README.md
+  s_18af36afbb9b32::t_e9fb83cebd9d8c 3,17
+docs/design/app-preview.html
+  s_18af36afbb9b32::t_98978a5663bd7f 17,49-50,54,3909,3944,3978,4086,4271,4317,4319,4324,4327,4354,4361,4368,4395,4419,4421
+docs/design/app.html
+  s_18af36afbb9b32::t_3eaca66f433ebb 17
+docs/design/app.js
+  s_18af36afbb9b32::t_9224cf2d878e8a 101-103,108,112
+docs/design/designs.js
+  s_18af36afbb9b32::t_1620ee3bb2abdd 10,12,14-17,21
+docs/design/notes-preview.html
+  s_18af36afbb9b32::t_b9bec0fcedb014 27
+docs/whisper-lock.md
+  s_18af36afbb9b32::t_100a788cd8481a 3,46-53,154,183,198
+packages/shared/src/constants.ts
+  s_18af36afbb9b32::t_867149ccdcd38c 24-43
+packages/whisper/src/person.ts
+  s_18af36afbb9b32::t_dba1adce1e96b2 30-36,43-51,113-121,127-133,153
+apps/web/package.json
+  s_18af36afbb9b32::t_58970c501a5789 24-25,32
+pnpm-lock.yaml
+  s_18af36afbb9b32::t_44e9b5f4abf461 125-127,141-143,335-337,1076-1078,1117-1122,1126-1128,1543-1545,1806-1808,2073-2075,2415-2416,2867-2868,2917-2927,2932-2933,3330-3331,3553-3554,3806-3807
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0b1220ccb59173e7b861fab01e0a5b53e6b1617c",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
