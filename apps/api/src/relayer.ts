@@ -9,6 +9,7 @@ import {
   Horizon,
   Keypair,
   Networks,
+  NotFoundError,
   nativeToScVal,
   Operation,
   rpc,
@@ -98,10 +99,17 @@ export class Relayer {
     return keypair;
   }
 
+  /**
+   * Only "not found" counts as gone. After any other failure this must not go on, or the server
+   * would replace its wallet, and everyone's test money with it.
+   */
   private async exists(publicKey: string): Promise<boolean> {
     return this.horizon.loadAccount(publicKey).then(
       () => true,
-      () => false,
+      (err) => {
+        if (err instanceof NotFoundError) return false;
+        throw err;
+      },
     );
   }
 
