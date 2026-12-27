@@ -78,10 +78,11 @@ export function FoldScreen({
   };
   const { design } = dealt;
   const shared = { director, color: design.stage };
-  if (sell.isSuccess) return <StageScreen {...shared} {...describeSold(passOn, goTo("#/mine"))} />;
+  if (sell.isSuccess)
+    return <StageScreen {...shared} {...describeSold(passOn, goTo("#/opened"))} />;
   if (sell.isPending) {
     return (
-      <StageScreen {...shared} title="Sealing your note" isBusy onBack={goTo("#/mine")}>
+      <StageScreen {...shared} title="Sealing your note" isBusy onBack={goTo("#/opened")}>
         Once it’s sealed, only people who buy it can read it. This takes about ten seconds.
       </StageScreen>
     );
@@ -138,7 +139,7 @@ function describeSold(
           </button>
         )}
         <button type="button" className="main" onClick={canAsk ? turnOn : onDone}>
-          {canAsk ? (error ? "Try again" : "Allow notifications") : "See my notes"}
+          {canAsk ? (error ? "Try again" : "Allow notifications") : "See my secrets"}
         </button>
       </>
     ),

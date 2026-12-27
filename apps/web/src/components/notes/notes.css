@@ -30,6 +30,7 @@
   --side: 40px;
   min-height: 100vh;
   background: #fff;
+  transition: background-color 0.6s ease-in-out;
   color: var(--ink);
   font:
     17px / 1.42 -apple-system,
@@ -136,7 +137,7 @@
     gap: 28px;
     height: 64px;
     padding: 0 var(--side);
-    background: #fff;
+    background: inherit;
     white-space: nowrap;
   }
   nav a:not(.pill) {
@@ -149,10 +150,38 @@
     height: 38px;
     padding: 0 18px;
   }
-  .money {
+  .account {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     margin-left: auto;
-    color: var(--soft);
     font-variant-numeric: tabular-nums;
+  }
+  .account .mark {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: rgb(0 0 0 / 0.06);
+    color: var(--ink);
+    transition: background-color 0.4s ease-in-out;
+  }
+  .account:is(:hover, [aria-current]) .mark {
+    background: rgb(0 0 0 / 0.13);
+  }
+  .account canvas {
+    width: 100%;
+  }
+  /* Notifications are off, so buyers may have to wait. */
+  .account [data-is-missing]::after {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #d9622b;
+    content: "";
   }
 
   .stuck {
@@ -176,14 +205,6 @@
     font-size: 19px;
   }
   .head p:not([role="alert"]) {
-    color: var(--soft);
-  }
-  .foot {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 16px;
-    padding: 48px var(--side) 72px;
     color: var(--soft);
   }
   .buttons {
@@ -215,19 +236,15 @@
     inset: 0;
     width: 100%;
     height: 100%;
-    animation: notes-appear 0.4s;
+    animation: notes-appear 0.6s ease-in-out;
+    transition: transform 0.9s cubic-bezier(0.4, 0, 0.1, 1);
   }
-  .tile .lifted {
-    opacity: 0;
-    animation: none;
-    transition: opacity 0.4s;
-  }
-  .tile:focus-visible .lifted {
-    opacity: 1;
+  .tile:focus-visible img {
+    transform: scale(1.05);
   }
   @media (hover: hover) {
-    .tile:hover .lifted {
-      opacity: 1;
+    .tile:hover img {
+      transform: scale(1.05);
     }
   }
   .tile span {
@@ -250,6 +267,108 @@
     opacity: 0.92;
   }
 
+  /* Opened notes lie together on one table */
+  &[data-page="opened"] {
+    background: #e3dfd7;
+  }
+  .pile {
+    padding: 0 var(--side) 64px;
+  }
+  .pile h2 {
+    margin-bottom: 26px;
+    font-size: 24px;
+  }
+  .pile > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 48px 44px;
+  }
+  .pile a {
+    display: block;
+    width: 270px;
+    max-width: 100%;
+  }
+  .pile a[data-wide] {
+    width: 480px;
+  }
+  .pile a > span {
+    display: grid;
+    place-items: center start;
+    height: 380px;
+    margin: 0 0 4px -16px;
+  }
+  .pile img {
+    max-width: 100%;
+    max-height: 380px;
+    animation: notes-appear 0.6s ease-in-out;
+    transition: transform 0.9s cubic-bezier(0.4, 0, 0.1, 1);
+  }
+  .pile a:is(:hover, :focus-visible) img {
+    transform: translateY(-7px) scale(1.025);
+  }
+  .pile a[data-waiting] img {
+    animation: notes-pulse 2.8s ease-in-out infinite;
+  }
+  .pile b {
+    display: block;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .pile i {
+    color: #57544e;
+    font-size: 15px;
+    font-style: normal;
+  }
+
+  /* Your own page */
+  .you {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    max-width: 840px;
+    margin: 0 auto;
+    padding: 48px var(--side) 90px;
+  }
+  .you > canvas {
+    width: 170px;
+    margin-left: -12px;
+  }
+  .you h1 {
+    font-size: clamp(38px, 6vw, 64px);
+    line-height: 1.03;
+  }
+  .you > p {
+    max-width: 30em;
+    color: var(--soft);
+    font-size: 19px;
+  }
+  .you dl {
+    width: 100%;
+    margin-top: 26px;
+  }
+  .you dl > div {
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    gap: 8px 24px;
+    padding: 22px 0;
+    border-top: 1px solid #dededf;
+  }
+  .you dt {
+    font-weight: 600;
+  }
+  .you dd p:not([role="alert"]) {
+    color: var(--soft);
+  }
+  .you b {
+    font-weight: 600;
+  }
+  .setting {
+    display: grid;
+    justify-items: start;
+    gap: 14px;
+  }
+
   .pass-on {
     display: flex;
     align-items: center;
@@ -259,10 +378,6 @@
     display: grid;
     justify-items: start;
     gap: 14px;
-  }
-  .pass-on h2 {
-    font-size: 24px;
-    line-height: 1.15;
   }
   .live-ink {
     flex: none;
@@ -697,8 +812,18 @@
     --side: 20px;
 
     nav {
-      gap: 18px;
+      gap: 16px;
       height: 58px;
+    }
+    /* It's on the page behind the ink mark too. */
+    .account .ease {
+      display: none;
+    }
+    .pile > div {
+      justify-content: center;
+    }
+    .you dl > div {
+      grid-template-columns: 1fr;
     }
     .head {
       gap: 12px;

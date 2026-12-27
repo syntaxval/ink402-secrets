@@ -4,16 +4,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { useAnswers } from "../../lib/use-answers.js";
 import { fetchBalance } from "../../lib/wallet-api.js";
 import { createPerson, forgetOldWallets, savedWallet } from "../../lib/whisper-wallet.js";
+import { forgetPhotos } from "../../notes/photos.js";
 import { FoldScreen } from "./FoldScreen.js";
-import { MineScreen } from "./MineScreen.js";
+import { InkMark } from "./InkMark.js";
 import { NoteGrid } from "./NoteGrid.js";
 import { NoteScreen } from "./NoteScreen.js";
+import { OpenedScreen } from "./OpenedScreen.js";
 import "./notes.css";
 import { useStage } from "./stage.js";
 import { useFees } from "./use-fees.js";
+import { usePassOn } from "./use-pass-on.js";
 import { WalletDialog } from "./WalletDialog.js";
 import { EMPTY_DRAFT, WriteScreen } from "./WriteScreen.js";
-import { add, usd } from "./words.js";
+import { add, markSeedOf, usd } from "./words.js";
+import { YouScreen } from "./YouScreen.js";
 
 interface Agreed {
   /** Where they agreed to it. It doesn't go on if they left. */
@@ -49,9 +53,9 @@ export default function NotesApp() {
   const [agreed, setAgreed] = useState<Agreed | null>(null);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [hasSold, setHasSold] = useState(false);
-  const [home, setHome] = useState<"#/" | "#/mine">("#/");
+  const [home, setHome] = useState<"#/" | "#/opened">("#/");
   if (hasSold && route.name !== "fold") setHasSold(false);
-  const from = route.name === "" ? "#/" : route.name === "mine" ? "#/mine" : home;
+  const from = route.name === "" ? "#/" : route.name === "opened" ? "#/opened" : home;
   if (from !== home) setHome(from);
   const person = useMemo(() => (wallet ? createPerson(wallet) : null), [wallet]);
   const { isStuck, goOn } = useAnswers(person);
@@ -79,6 +83,7 @@ export default function NotesApp() {
   });
   // Ask early, so the fee is there when someone wants to buy or sell.
   const fees = useFees(person);
+  const isMissingBuyers = usePassOn(person).state === "off";
   // Someone who brought their wallet back has no keys yet. Looking at a secret works its key out.
   useQueries({
     queries: (own.data ?? [])
@@ -146,23 +151,37 @@ export default function NotesApp() {
   }
 
   return (
-    <div className="notes">
+    <div className="notes" data-page={route.name || "sealed"}>
       {stage.layer}
       {screen}
       {!screen && !isLooking && (
         <>
           <nav>
             <a href="#/" aria-current={route.name === "" ? "page" : undefined}>
-              Notes
+              Sealed
             </a>
-            <a href="#/mine" aria-current={route.name === "mine" ? "page" : undefined}>
-              Mine
+            <a href="#/opened" aria-current={route.name === "opened" ? "page" : undefined}>
+              Opened
             </a>
-            <span className="money" title="Test money in your wallet">
-              {balance.data && <span className="ease">${balance.data}</span>}
-            </span>
+            <a
+              href="#/you"
+              className="account"
+              aria-label={isMissingBuyers ? "You. Notifications are off." : "You"}
+              aria-current={route.name === "you" ? "page" : undefined}
+            >
+              {wallet ? (
+                <>
+                  {balance.data && <span className="ease">${balance.data}</span>}
+                  <span className="mark" data-is-missing={isMissingBuyers || undefined}>
+                    <InkMark seed={markSeedOf(wallet.address)} />
+                  </span>
+                </>
+              ) : (
+                "You"
+              )}
+            </a>
             <a href="#/write" className="pill">
-              Write one
+              Share a secret
             </a>
           </nav>
           {isStuck && (
@@ -184,15 +203,22 @@ export default function NotesApp() {
                 window.location.hash = "#/fold";
               }}
             />
-          ) : route.name === "mine" ? (
-            <MineScreen
-              wallet={wallet}
+          ) : route.name === "opened" ? (
+            <OpenedScreen
               person={person}
               secrets={own.data}
               error={own.error}
               onNeedWallet={() => setNeed({ purpose: null, agreed: null })}
+            />
+          ) : route.name === "you" ? (
+            <YouScreen
+              wallet={wallet}
+              person={person}
+              balance={balance.data}
+              onNeedWallet={() => setNeed({ purpose: null, agreed: null })}
               onRemoved={() => {
                 setWallet(null);
+                forgetPhotos();
                 queryClient.removeQueries({ queryKey: ["whisper"] });
               }}
             />
@@ -232,13 +258,13 @@ function Wall({
           includes us. For now, all money here is test money.
         </p>
         {error && <p role="alert">{error.message}</p>}
-        {secrets?.length === 0 && <p>There is nothing new to read right now. Write one.</p>}
+        {secrets?.length === 0 && <p>There is nothing new to read right now. Share one.</p>}
       </header>
       {secrets && fee !== undefined && (
         <NoteGrid
           secrets={secrets}
           describe={({ price, buyers }) =>
-            `${usd(add(price, fee))}   ${buyers === 0 ? "1 knows" : `${buyers + 1} know`}`
+            `${usd(add(price, fee))}   ${buyers === 0 ? "1 already knows" : `${buyers + 1} already know`}`
           }
         />
       )}

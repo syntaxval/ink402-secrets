@@ -130,7 +130,7 @@ function describe(outcome: Outcome, secret: string) {
 
 async function openPage() {
   const open = (await openTabs()).find((tab) => new URL(tab.url).pathname === "/");
-  await (open ? open.focus() : worker.clients.openWindow("/#/mine"));
+  await (open ? open.focus() : worker.clients.openWindow("/#/opened"));
 }
 
 function openTabs() {

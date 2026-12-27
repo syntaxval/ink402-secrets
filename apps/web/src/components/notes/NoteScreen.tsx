@@ -39,7 +39,7 @@ export function NoteScreen({
   director: Director | null;
   hasNo3d: boolean;
   /** The list this person came from. */
-  home: "#/" | "#/mine";
+  home: "#/" | "#/opened";
 }) {
   const queryClient = useQueryClient();
   const address = person?.wallet.address;
@@ -153,7 +153,7 @@ export function NoteScreen({
               </button>
             )}
             <button type="button" className="main" onClick={goHome}>
-              {home === "#/mine" ? "Back to my notes" : "Back to all notes"}
+              {home === "#/opened" ? "Back to opened" : "Back to sealed"}
             </button>
           </>
         }

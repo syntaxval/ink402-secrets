@@ -28,18 +28,21 @@ export class Table {
 
   constructor(
     readonly canvas: HTMLCanvasElement,
-    options: { keepsPicture?: boolean } = {},
+    options: { keepsPicture?: boolean; isCutOut?: boolean } = {},
   ) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
+      alpha: options.isCutOut ?? false,
       preserveDrawingBuffer: options.keepsPicture ?? false,
     });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.reflections = this.photograph(photoStudio());
-    this.floor = new THREE.MeshLambertMaterial({ map: floorTexture(), dithering: true });
+    this.floor = options.isCutOut
+      ? onlyShadows()
+      : new THREE.MeshLambertMaterial({ map: floorTexture(), dithering: true });
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(9, 9), this.floor);
     floor.receiveShadow = true;
     const sky = new THREE.HemisphereLight("#f4f6ff", "#f4f6ff", 0.95);
@@ -100,6 +103,18 @@ export class Table {
     this.renderer.dispose();
     this.renderer.forceContextLoss();
   }
+}
+
+/** A clear floor that only shows how much light the note takes away. */
+function onlyShadows(): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ transparent: true });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <opaque_fragment>",
+      "float dark = 1.0 - smoothstep(0.25, 0.97, outgoingLight.g);\ngl_FragColor = vec4(vec3(0.09, 0.075, 0.06), 0.5 * dark);",
+    );
+  };
+  return material;
 }
 
 function windowLights(): THREE.DirectionalLight[] {
