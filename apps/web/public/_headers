@@ -8,8 +8,5 @@
   Cross-Origin-Opener-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
 
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
-
 /whisper-worker.js
   Cache-Control: no-cache
