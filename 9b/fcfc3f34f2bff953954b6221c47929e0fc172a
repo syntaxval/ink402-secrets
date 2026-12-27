@@ -1,0 +1,63 @@
+apps/api/src/app.test.ts
+  s_18af36afbb9b32::t_54ac1917da4f8d 8-10,103-114,116,152-164
+apps/api/src/push.ts
+  s_18af36afbb9b32::t_00db3a9108a843 13,64-67,80-81,97-119
+apps/api/src/routes/whisper.ts
+  s_18af36afbb9b32::t_6e5c44f1441595 63-64
+apps/api/src/whisper.ts
+  s_18af36afbb9b32::t_1aaded0f3387b6 185-186,190
+apps/web/src/components/notes/FoldScreen.tsx
+  s_18af36afbb9b32::t_0df06efabfb76a 2,9,22-23,36,46,52-57,85-97,108,111-112,134-143,146-148,156-157,162-164
+apps/web/src/components/notes/LiveInk.tsx
+  s_18af36afbb9b32::t_7aa79e701c2d72 1-71
+apps/web/src/components/notes/MineScreen.tsx
+  s_18af36afbb9b32::t_955c2c48ddba74 5,56-58,60-78
+apps/web/src/components/notes/NoteScreen.tsx
+  s_18af36afbb9b32::t_4fe645e47e2b89 9,35-36,64,80,178-185,188-191,201-202
+apps/web/src/components/notes/NotesApp.tsx
+  s_18af36afbb9b32::t_46ad48a9013ec7 13,18-28,47-49,80-81,104,106-110,112,115-122,193
+apps/web/src/components/notes/WalletDialog.tsx
+  s_18af36afbb9b32::t_1ae02a1b29e931 2,4-20,24,26,29-30,32,38,40-53,65,67-83,94-104,108,111,116-124,155-156,159,178-182,199-200,203,209-218
+apps/web/src/components/notes/notes.css
+  s_18af36afbb9b32::t_8fdf69ccdd5a56 232-251,320-324,409-412,549-564,591-596,649-651,695
+apps/web/src/components/notes/stage.tsx
+  s_18af36afbb9b32::t_87c876a5273f9a 12,92-93,103,109-113,141
+apps/web/src/components/notes/use-fees.ts
+  s_18af36afbb9b32::t_f8e1ab2a5c16da 1-39
+apps/web/src/components/notes/use-pass-on.ts
+  s_18af36afbb9b32::t_8223de8106d64e 3,6-12,16,18-30,32-37,39-43,46-69
+apps/web/src/lib/wallet-api.ts
+  s_18af36afbb9b32::t_c476733644a111 2,22-24
+apps/web/src/lib/whisper-push.ts
+  s_18af36afbb9b32::t_275ddd9f4e11fe 2-7,10,32-39,43,55-57,61,63-96
+apps/web/src/lib/whisper-storage.ts
+  s_18af36afbb9b32::t_5ce31d59c3d1b8 8-10
+apps/web/src/lib/whisper-wallet.ts
+  s_18af36afbb9b32::t_cf9913d069a677 35-42,45,47-48,52,54
+apps/web/src/notes/art.ts
+  s_18af36afbb9b32::t_944ab84ac186d4 123-125,131-145,177-179,187
+apps/web/src/notes/director.ts
+  s_18af36afbb9b32::t_4bb35469495f7c 21-23,31,68-72,129-139,226,230-233,236-243
+apps/web/src/whisper-worker.ts
+  s_18af36afbb9b32::t_c90ba726e5488f 7,22-23,31,39,56-57,65-73,132,136-139
+docs/whisper-lock.md
+  s_18af36afbb9b32::t_7ed557d5be6a24 58,79
+packages/whisper/src/wallet.ts
+  s_18af36afbb9b32::t_a1d653c0132440 161-164,170,182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9bfcfc3f34f2bff953954b6221c47929e0fc172a",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
