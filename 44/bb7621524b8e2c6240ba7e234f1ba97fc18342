@@ -1,0 +1,92 @@
+apps/api/src/lib/key-vault.ts
+  s_18af36afbb9b32::t_1cfee60456b10c 33
+apps/api/src/app.test.ts
+  s_18af36afbb9b32::t_8f4604fd35146a 1-19,21-22,24-25,27-50,52-57,60-63,66-69,73-78
+apps/api/src/scripts/upload-passkey-wasm.ts
+  s_18af36afbb9b32::t_c553abe53bddd2 6,21,24
+apps/api/src/scripts/deploy-whisper.ts
+  s_18af36afbb9b32::t_6bac83817f25b8 4,9,18,21
+apps/api/src/authorization.ts
+  s_18af36afbb9b32::t_5fff9981d956ad 1,3-6,11-12,14-18,25-26,28,30-32,34,36
+apps/api/src/whisper.ts
+  s_18af36afbb9b32::t_82956d333b5adb 10-11,176-177
+apps/api/src/authorization.test.ts
+  s_18af36afbb9b32::t_2846ceb57bff43 1,3,5-7,9-17,19-33,35-38,40-46
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_9d6f800e7a493b 1-2,5-7,10-11,13-14,16-20,23,26,29,47-48,51,55-56,58,62
+apps/api/src/routes/passkey.ts
+  s_18af36afbb9b32::t_359174d3cb9793 3-4,7,9,12,14,16-17,19-20,22-37,40-43
+docs/architecture.md
+  s_18af36afbb9b32::t_adb96d6a719cfa 3-4
+apps/web/src/lib/wallet-api.ts
+  s_18af36afbb9b32::t_0a171507ce2746 1-19,22-28,30-31,33,36-41,43-47,49-53
+packages/shared/src/usdc.test.ts
+  s_18af36afbb9b32::t_9049f42b0d097e 2,16-17
+docs/whisper-lock.md
+  s_18af36afbb9b32::t_a057d51a135619 3,40,148,151,174,181,183,187
+README.md
+  s_18af36afbb9b32::t_91e2d61a274f61 3,5,7,9,13-14,16-23,25,28-32,35,39-47,56-60,68,76,79,85
+  s_18af36afbb9b32::t_31a5d43be21f6f 66-67
+  s_18af36afbb9b32::t_eeed925ea72e67 69
+  s_18af36afbb9b32::t_ac02b9e0f79726 70
+apps/api/package.json
+  s_18af36afbb9b32::t_ce2f516b419ce1 13,24
+docs/accounts-passkeys-plan.md
+  s_18af36afbb9b32::t_38985875575500 3-4
+pnpm-lock.yaml
+  s_18af36afbb9b32::t_983058a852a70a 123
+apps/web/src/main.tsx
+  s_18af36afbb9b32::t_95cb3829a56036 11-12,14-15,26
+apps/web/src/components/notes/NotesApp.tsx
+  s_18af36afbb9b32::t_1af7bac42e5cb1 5,60
+apps/api/src/db/schema.ts
+  s_18af36afbb9b32::t_d935eab704af60 12,21,34-35
+package.json
+  s_18af36afbb9b32::t_d1452434822d53 5,17
+apps/web/src/lib/whisper-wallet.ts
+  s_18af36afbb9b32::t_5dc86fa726bcec 10,45-46,49,58
+apps/api/src/scripts/create-treasury.ts
+  s_18af36afbb9b32::t_db89e9c5a73fe8 2-13,15-26,28-50,52-57,60-62,65-68,70-73,75-76,79-80,82-87,89-91,93-94
+apps/api/src/scripts/pay-code-rent.ts
+  s_18af36afbb9b32::t_296a9a74f8a352 3,11,13,15
+apps/api/src/push.ts
+  s_18af36afbb9b32::t_95c453f02e0e9b 6,49
+apps/web/src/lib/recovery-phrase.test.ts
+  s_18af36afbb9b32::t_7cfd0d42ac7d5c 17,20-21,37-38
+packages/shared/src/index.ts
+  s_18af36afbb9b32::t_212894466a433e 2
+apps/api/src/store.ts
+  s_18af36afbb9b32::t_8edcf5f75dfe09 1,3,6,14-16,20,23,25-32,34-36,40,48,51,54,58-59,62,70-73
+docs/secrets-v1-spec.md
+  s_18af36afbb9b32::t_7a44d11cef38cd 3-4
+packages/shared/src/usdc.ts
+  s_18af36afbb9b32::t_2f5da062e14149 1,3,5-6,9,11-14
+apps/api/src/relayer.ts
+  s_18af36afbb9b32::t_00d57221b1db12 2-3,5,16,20-21,23-24,27-28,33,39-40,42-47,66-70,72-74,76,79-95,98-111,114-122,125-132,134-138,145-148,151-154,156,160,164-181,186,188,190,196,200-204,206,210-212,214-215,222-226,229-230,232-235,239-242,244-245,249,253-254,256-260,264-271,273-274,276,279-283,286-287,289-291,293
+docs/ui-ux-plan.md
+  s_18af36afbb9b32::t_9b974215618eeb 3-4
+apps/api/src/index.ts
+  s_18af36afbb9b32::t_8f7b739268c758 3-7,9,11,13,17-28
+apps/web/src/lib/recovery-phrase.ts
+  s_18af36afbb9b32::t_a54548df2c27c9 3
+apps/api/src/routes/whisper.ts
+  s_18af36afbb9b32::t_a8403234ad7e75 1,40,43,101-107
+apps/web/src/index.css
+  s_18af36afbb9b32::t_2130e98f298636 1-2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "44bb7621524b8e2c6240ba7e234f1ba97fc18342",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
