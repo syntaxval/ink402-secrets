@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { inkMark, tint } from "../../notes/art.js";
+import { INK_FIT, inkMark, tint } from "../../notes/art.js";
 
 const SIZE = 220;
 
@@ -11,7 +11,7 @@ export function InkMark({ seed }: { seed: number }) {
     const g = element?.getContext("2d");
     if (!element || !g) return;
     g.clearRect(0, 0, SIZE, SIZE);
-    g.drawImage(tint(inkMark(seed, SIZE), getComputedStyle(element).color), 0, 0);
+    g.drawImage(tint(inkMark(seed, SIZE, INK_FIT), getComputedStyle(element).color), 0, 0);
   }, [seed]);
   return <canvas ref={canvas} width={SIZE} height={SIZE} />;
 }

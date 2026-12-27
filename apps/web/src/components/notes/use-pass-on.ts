@@ -10,13 +10,18 @@ import { canReceivePushes, isPushOn, turnPushOff, turnPushOn } from "../../lib/w
  */
 type PassOnState = "impossible" | "checking" | "off" | "turning on" | "testing" | "on";
 
-export function usePassOn({ wallet }: Person) {
+export function usePassOn(person: Person | null) {
   const queryClient = useQueryClient();
-  const queryKey = ["whisper", "push", wallet.address];
+  const queryKey = ["whisper", "push", person?.wallet.address];
   const [isTesting, setIsTesting] = useState(false);
-  const saved = useQuery({ queryKey, queryFn: () => isPushOn(wallet.address), retry: 1 });
+  const saved = useQuery({
+    queryKey,
+    queryFn: () => isPushOn((person as Person).wallet.address),
+    enabled: person !== null,
+    retry: 1,
+  });
   const turnOn = useMutation({
-    mutationFn: () => turnPushOn(wallet, () => setIsTesting(true)),
+    mutationFn: () => turnPushOn((person as Person).wallet, () => setIsTesting(true)),
     onSettled: () => {
       setIsTesting(false);
       return queryClient.invalidateQueries({ queryKey });

@@ -13,7 +13,7 @@ import { useStage } from "./stage.js";
 import { useFees } from "./use-fees.js";
 import { WalletDialog } from "./WalletDialog.js";
 import { EMPTY_DRAFT, WriteScreen } from "./WriteScreen.js";
-import { usd } from "./words.js";
+import { add, usd } from "./words.js";
 
 interface Agreed {
   /** Where they agreed to it. It doesn't go on if they left. */
@@ -78,7 +78,7 @@ export default function NotesApp() {
     refetchInterval: 20_000,
   });
   // Ask early, so the fee is there when someone wants to buy or sell.
-  useFees(person);
+  const fees = useFees(person);
   // Someone who brought their wallet back has no keys yet. Looking at a secret works its key out.
   useQueries({
     queries: (own.data ?? [])
@@ -159,7 +159,7 @@ export default function NotesApp() {
               Mine
             </a>
             <span className="money" title="Test money in your wallet">
-              {balance.data && `$${balance.data}`}
+              {balance.data && <span className="ease">${balance.data}</span>}
             </span>
             <a href="#/write" className="pill">
               Write one
@@ -168,7 +168,7 @@ export default function NotesApp() {
           {isStuck && (
             <div role="alert" className="stuck">
               <p>
-                The server took your last answer, but it isn’t on Stellar. Until it is, this page
+                The server took your last answer, but it never arrived. Until it does, this page
                 doesn’t pass on anything else. The server may be down, or it may be cheating.
               </p>
               <button type="button" className="link" onClick={goOn}>
@@ -203,6 +203,7 @@ export default function NotesApp() {
                 person && own.isPending ? undefined : list.data?.filter(({ id }) => !known.has(id))
               }
               error={list.error}
+              fee={fees.data?.ask ?? (fees.error ? "0" : undefined)}
             />
           )}
         </>
@@ -212,7 +213,16 @@ export default function NotesApp() {
   );
 }
 
-function Wall({ secrets, error }: { secrets: ListedSecret[] | undefined; error: Error | null }) {
+function Wall({
+  secrets,
+  error,
+  fee,
+}: {
+  secrets: ListedSecret[] | undefined;
+  error: Error | null;
+  /** Part of every price here. Undefined until it's known. */
+  fee: string | undefined;
+}) {
   return (
     <main>
       <header className="head">
@@ -224,11 +234,11 @@ function Wall({ secrets, error }: { secrets: ListedSecret[] | undefined; error: 
         {error && <p role="alert">{error.message}</p>}
         {secrets?.length === 0 && <p>There is nothing new to read right now. Write one.</p>}
       </header>
-      {secrets && (
+      {secrets && fee !== undefined && (
         <NoteGrid
           secrets={secrets}
           describe={({ price, buyers }) =>
-            `${usd(price)}   ${buyers === 0 ? "1 knows" : `${buyers + 1} know`}`
+            `${usd(add(price, fee))}   ${buyers === 0 ? "1 knows" : `${buyers + 1} know`}`
           }
         />
       )}

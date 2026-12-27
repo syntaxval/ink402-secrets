@@ -9,6 +9,7 @@ import {
 import { isLight } from "../../notes/designs.js";
 import { Director, NARROW } from "../../notes/director.js";
 import { clamp } from "../../notes/drawing.js";
+import { Ease } from "./Ease.js";
 import { LiveInk } from "./LiveInk.js";
 
 /**
@@ -43,7 +44,9 @@ export function useStage(isShown: boolean) {
     };
   }, [isNeeded]);
 
-  const layer = <div ref={host} className="stage" hidden={!isShown} aria-hidden="true" />;
+  const layer = (
+    <div ref={host} className="stage" data-hidden={!isShown || undefined} aria-hidden="true" />
+  );
   return { director, hasFailed, layer };
 }
 
@@ -91,8 +94,12 @@ interface StageScreenProps {
   error?: Error | null;
   /** Something is on its way. The note drifts and the ink moves. */
   isBusy?: boolean;
+  /** False while it isn't known yet what to show below the note. */
+  isReady?: boolean;
   /** Shown over the middle of the table. */
   middle?: ReactNode;
+  /** Another name fades the middle out and in. */
+  middleView?: string;
   onBack: () => void;
   onNoteClick?: (() => void) | undefined;
 }
@@ -100,7 +107,7 @@ interface StageScreenProps {
 export function StageScreen(props: StageScreenProps) {
   const { director, color, title, children, actions, note, error, middle, onBack, onNoteClick } =
     props;
-  const { isBusy = false } = props;
+  const { isBusy = false, isReady = true, middleView = "" } = props;
   const bar = useRef<HTMLDivElement>(null);
   useMargins(director, bar);
   useLayoutEffect(() => {
@@ -135,20 +142,31 @@ export function StageScreen(props: StageScreenProps) {
           <path d="M11.5 3.5 6 9l5.5 5.5" />
         </svg>
       </button>
-      {middle}
+      <Ease view={middleView} className="middle">
+        {middle}
+      </Ease>
+      <p className="only-read-aloud" aria-live="polite">
+        {title}
+      </p>
       <div className="bar" ref={bar}>
-        <div aria-live="polite">
-          {isBusy && <LiveInk />}
-          <h1>{title}</h1>
-          {children && <p>{children}</p>}
-          {error && <p role="alert">{error.message}</p>}
-        </div>
-        {actions && (
-          <div className="actions">
-            <div>{actions}</div>
-            {note && <small>{note}</small>}
-          </div>
-        )}
+        <Ease view={isReady ? title : ""} className="bar-row">
+          {isReady && (
+            <>
+              <div>
+                {isBusy && <LiveInk />}
+                <h1>{title}</h1>
+                {children && <p>{children}</p>}
+                {error && <p role="alert">{error.message}</p>}
+              </div>
+              {actions && (
+                <div className="actions">
+                  <div>{actions}</div>
+                  {note && <small>{note}</small>}
+                </div>
+              )}
+            </>
+          )}
+        </Ease>
       </div>
     </main>
   );

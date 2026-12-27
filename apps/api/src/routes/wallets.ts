@@ -70,7 +70,7 @@ export function createWalletsRouter(store: Store, relayer: Relayer) {
   router.get("/:address/balance", async (c) => {
     const address = c.req.param("address");
     if (!StrKey.isValidContract(address) && !StrKey.isValidEd25519PublicKey(address)) {
-      return c.json({ error: "This isn't a Stellar address" }, 400);
+      return c.json({ error: "This isn't a wallet" }, 400);
     }
     return c.json({ balanceUsdc: await relayer.balance(address) });
   });

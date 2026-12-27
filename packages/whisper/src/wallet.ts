@@ -134,9 +134,7 @@ export async function checkWallet(address: string, keys: WalletKeys, rpcUrl = PU
     throw new Error("The server named something else than a wallet");
   const found = await readWallet(new rpc.Server(rpcUrl), address);
   if (found !== walletOnChain(keys).toXDR("base64")) {
-    throw new Error(
-      "Don't use this wallet. Stellar shows that it isn't only yours, so the server may be cheating.",
-    );
+    throw new Error("Don't use this wallet. It isn't only yours, so the server may be cheating.");
   }
 }
 
@@ -151,7 +149,7 @@ async function readWallet(server: rpc.Server, address: string): Promise<string> 
       return val.contractData.val.toXDR("base64");
     } catch (cause) {
       if (attempt === ATTEMPTS) {
-        throw new Error("Couldn't check your wallet on Stellar. Please try again.", { cause });
+        throw new Error("Couldn't check your wallet. Please try again.", { cause });
       }
       await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_MS));
     }

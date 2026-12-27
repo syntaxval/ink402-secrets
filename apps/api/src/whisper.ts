@@ -130,8 +130,8 @@ export function mostCoveredBy(fee: bigint, xlmPrice: number): bigint {
 
 // The USDC contract uses 10 for an empty wallet. Sealing and asking can't return our own number 10.
 const WALLET_REASONS = {
-  "10": "Your wallet doesn't have enough USDC",
-  "13": "Your wallet can't hold USDC yet",
+  "10": "Your wallet doesn't have enough money",
+  "13": "Your wallet can't hold money yet",
 };
 
 const REASONS: Record<"seal" | "ask" | "tell", Record<string, string>> = {
@@ -143,7 +143,7 @@ const REASONS: Record<"seal" | "ask" | "tell", Record<string, string>> = {
   },
   ask: {
     ...WALLET_REASONS,
-    "2": "This secret isn't on Stellar",
+    "2": "This secret isn't for sale",
     "5": "You already know this secret",
     "6": "You already paid for this secret",
     "7": "This waiting time isn't allowed",
@@ -217,7 +217,7 @@ export class WhisperService {
   ) {
     const fees = await this.fees(who);
     if (request.helper !== fees.helper || request.fee < BigInt(fees[action])) {
-      throw new WhisperRequestError("The fee has changed. Reload the page and try again.");
+      throw new WhisperRequestError("The price has changed. Reload the page and try again.");
     }
     // The opening part was spent when the wallet was made, so it can't pay for this too.
     const forThis = request.fee - BigInt(fees.opening);
@@ -304,7 +304,7 @@ export class WhisperService {
     look: { design: string; seed: number } | null,
   ) {
     const contractId = await this.contractId();
-    if (!contractId) throw new WhisperRequestError("The whisper contract isn't deployed yet");
+    if (!contractId) throw new WhisperRequestError("Selling isn't set up yet");
     const request = readSealRequest(body);
     const { id, price } = request;
     const { author, title, box } = body;

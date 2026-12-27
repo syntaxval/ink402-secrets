@@ -4,12 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { createDealer } from "../../notes/designs.js";
 import type { Director } from "../../notes/director.js";
 import { loadHands } from "../../notes/sheet.js";
-import { openingPart } from "./NoteScreen.js";
 import { StageScreen, useClearedTable } from "./stage.js";
 import { useFees, useGoOn, type WalletNeed } from "./use-fees.js";
 import { usePassOn } from "./use-pass-on.js";
 import { type Draft, priceInUnits } from "./WriteScreen.js";
-import { markSeedOf, usd } from "./words.js";
+import { feeParts, markSeedOf, usd } from "./words.js";
 
 const dealNext = createDealer();
 
@@ -34,6 +33,7 @@ export function FoldScreen({
   const [dealt, setDealt] = useState(dealNext);
   const markSeed = address ? markSeedOf(address) : dealt.seed;
   const fees = useFees(person);
+  const passOn = usePassOn(person);
   const sell = useMutation({
     mutationFn: async () => {
       if (!person || !fees.data) throw new Error("The fee isn't known yet");
@@ -77,31 +77,24 @@ export function FoldScreen({
     window.location.hash = hash;
   };
   const { design } = dealt;
-  if (sell.isSuccess && person) {
-    return (
-      <Sold person={person} color={design.stage} director={director} onDone={goTo("#/mine")} />
-    );
-  }
+  const shared = { director, color: design.stage };
+  if (sell.isSuccess) return <StageScreen {...shared} {...describeSold(passOn, goTo("#/mine"))} />;
   if (sell.isPending) {
     return (
-      <StageScreen
-        director={director}
-        color={design.stage}
-        title="Sealing your note"
-        isBusy
-        onBack={goTo("#/mine")}
-      >
-        Your browser locks it, and Stellar keeps the lock. This takes about ten seconds.
+      <StageScreen {...shared} title="Sealing your note" isBusy onBack={goTo("#/mine")}>
+        Once it’s sealed, only people who buy it can read it. This takes about ten seconds.
       </StageScreen>
     );
   }
   return (
     <StageScreen
-      director={director}
-      color={design.stage}
+      {...shared}
       title={design.name}
       error={sell.error ?? fees.error}
-      note={fees.data && `costs ${usd(fees.data.seal)}${openingPart(fees.data.opening)}`}
+      note={
+        fees.data &&
+        `Costs ${usd(fees.data.seal)}. All included: ${feeParts(fees.data.seal, fees.data.opening, "sealing")}`
+      }
       onBack={goTo("#/write")}
       actions={
         <>
@@ -120,48 +113,34 @@ export function FoldScreen({
   );
 }
 
-function Sold({
-  person,
-  color,
-  director,
-  onDone,
-}: {
-  person: Person;
-  color: string;
-  director: Director | null;
-  onDone: () => void;
-}) {
-  const { state, line, error, turnOn } = usePassOn(person);
-  const shared = { director, color, onBack: onDone };
+/** What to show once a note is for sale, and while its author turns notifications on. */
+function describeSold(
+  { state, line, error, turnOn }: ReturnType<typeof usePassOn>,
+  onDone: () => void,
+) {
   if (state === "turning on" || state === "testing") {
-    return (
-      <StageScreen {...shared} title="Turning notifications on" isBusy>
-        {line}
-      </StageScreen>
-    );
+    return { title: "Turning notifications on", children: line, isBusy: true, onBack: onDone };
   }
   const canAsk = state === "off";
-  return (
-    <StageScreen
-      {...shared}
-      title={state === "on" ? "It’s for sale, and notifications are on" : "It’s for sale"}
-      error={error}
-      actions={
-        <>
-          {canAsk && (
-            <button type="button" className="quiet" onClick={onDone}>
-              Later
-            </button>
-          )}
-          <button type="button" className="main" onClick={canAsk ? turnOn : onDone}>
-            {canAsk ? (error ? "Try again" : "Allow notifications") : "See my notes"}
+  return {
+    title: state === "on" ? "It’s for sale, and notifications are on" : "It’s for sale",
+    children: canAsk
+      ? "You are the only one who knows, so this browser has to pass it on to the first buyer. Allow notifications and you can close the page."
+      : line,
+    error,
+    isReady: state !== "checking",
+    onBack: onDone,
+    actions: (
+      <>
+        {canAsk && (
+          <button type="button" className="quiet" onClick={onDone}>
+            Later
           </button>
-        </>
-      }
-    >
-      {canAsk
-        ? "You are the only one who knows, so this browser has to pass it on to the first buyer. Allow notifications and you can close the page."
-        : line}
-    </StageScreen>
-  );
+        )}
+        <button type="button" className="main" onClick={canAsk ? turnOn : onDone}>
+          {canAsk ? (error ? "Try again" : "Allow notifications") : "See my notes"}
+        </button>
+      </>
+    ),
+  };
 }

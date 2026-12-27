@@ -67,6 +67,27 @@
     font-weight: 600;
   }
 
+  /* Content that comes and goes. See Ease.tsx. */
+  .ease {
+    animation: notes-ease 0.55s cubic-bezier(0.3, 0, 0.2, 1) both;
+    transition:
+      opacity 0.22s ease-in-out,
+      translate 0.22s ease-in;
+  }
+  .ease[data-leaving] {
+    animation: none;
+    opacity: 0;
+    translate: 0 -5px;
+    pointer-events: none;
+  }
+  :is(nav, main:not(.stage-screen), .back) {
+    animation: notes-appear 0.5s ease-in-out;
+  }
+  :is(main, dialog) [role="alert"],
+  .actions small {
+    animation: notes-alert 0.5s ease-in-out;
+  }
+
   /* Buttons */
   :is(.pill, .quiet, .main) {
     display: inline-flex;
@@ -254,6 +275,21 @@
     position: fixed;
     inset: 0;
     background: var(--table, #fff);
+    transition: opacity 0.5s ease-in-out;
+  }
+  .stage[data-hidden] {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity 0.4s ease-in-out,
+      visibility 0s 0.4s;
+  }
+  .stage canvas {
+    transition: opacity 0.45s ease-in-out;
+  }
+  .stage canvas[data-empty] {
+    opacity: 0;
   }
   .stage canvas {
     position: absolute;
@@ -302,12 +338,16 @@
     right: 0;
     bottom: 0;
     left: 0;
+    padding: 0 var(--side) calc(34px + env(safe-area-inset-bottom));
+    pointer-events: none;
+  }
+  .bar-row {
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
     gap: 32px;
-    padding: 0 var(--side) calc(34px + env(safe-area-inset-bottom));
-    pointer-events: none;
+    /* Keeps the height while nothing is there yet, so the note doesn't move twice. */
+    min-height: 96px;
   }
   .bar :is(button, select) {
     pointer-events: auto;
@@ -351,15 +391,28 @@
     display: block;
     margin-top: 8px;
     padding-right: 4px;
-    font-size: 14px;
-    opacity: 0.8;
+    max-width: 300px;
+    margin-left: auto;
+    font-size: 12px;
+    line-height: 1.35;
+    text-wrap: balance;
+    opacity: 0.85;
+  }
+  .actions .quiet {
+    min-width: 112px;
   }
 
   &:has(.plain) .stage canvas {
     opacity: 0;
   }
+  .middle {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
   .plain {
     position: absolute;
+    pointer-events: auto;
     top: 50%;
     left: 50%;
     width: min(640px, calc(100% - 40px));
@@ -406,7 +459,7 @@
   .knowers canvas {
     width: 100%;
   }
-  .knowers figure:not([data-state]) canvas {
+  .knowers figure canvas {
     animation: notes-pulse 2.4s ease-in-out infinite;
     animation-delay: inherit;
   }
@@ -522,15 +575,28 @@
   dialog::backdrop {
     background: rgb(0 0 0 / 0.4);
   }
-  dialog,
-  dialog form {
+  dialog[open] {
+    animation: notes-dialog 0.45s cubic-bezier(0.3, 0, 0.2, 1);
+    transition:
+      opacity 0.24s ease-in-out,
+      transform 0.24s ease-in;
+  }
+  dialog[open]::backdrop {
+    animation: notes-appear 0.4s ease-in-out;
+    transition: opacity 0.24s ease-in-out;
+  }
+  dialog[data-closing] {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  dialog[data-closing]::backdrop {
+    opacity: 0;
+  }
+  dialog :is(.step, form) {
+    display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: 18px;
-  }
-  dialog[open],
-  dialog form {
-    display: flex;
   }
   dialog h2 {
     font-size: 28px;
@@ -548,12 +614,12 @@
   }
   dialog .inky {
     display: grid;
-    justify-items: center;
     gap: 12px;
     padding: 10px 0;
     text-align: center;
   }
   dialog .live-ink {
+    justify-self: center;
     width: min(300px, 80%);
     height: auto;
     aspect-ratio: 1;
@@ -563,7 +629,16 @@
     text-wrap: balance;
   }
   dialog .words {
+    line-height: 2;
     user-select: all;
+  }
+  dialog .words span {
+    padding: 3px 9px;
+    border: 1px solid #d5d5da;
+    border-radius: 8px;
+    background: #fff;
+    box-decoration-break: clone;
+    white-space: nowrap;
   }
   dialog label {
     display: flex;
@@ -579,6 +654,23 @@
 @keyframes notes-appear {
   from {
     opacity: 0;
+  }
+}
+@keyframes notes-alert {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes notes-ease {
+  from {
+    opacity: 0;
+    translate: 0 9px;
+  }
+}
+@keyframes notes-dialog {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
   }
 }
 @keyframes notes-come {
@@ -633,10 +725,13 @@
       top: 16px;
       left: 18px;
     }
-    .bar {
+    .bar-row {
       flex-direction: column;
       align-items: stretch;
+      justify-content: flex-end;
       gap: 18px;
+    }
+    .bar {
       padding-bottom: calc(20px + env(safe-area-inset-bottom));
       text-align: center;
     }
@@ -651,6 +746,9 @@
     }
     .actions {
       text-align: center;
+    }
+    .actions small {
+      margin-inline: auto;
     }
     .actions button {
       flex: 1;

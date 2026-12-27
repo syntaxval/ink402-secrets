@@ -34,7 +34,7 @@ async function readLook(c: Context): Promise<{ design: string; seed: number } | 
 }
 
 function requireAddress(value: string) {
-  if (!ADDRESS.test(value)) throw new WhisperRequestError("This isn't a Stellar address");
+  if (!ADDRESS.test(value)) throw new WhisperRequestError("This isn't a wallet");
 }
 
 export function createWhisperRouter(service: WhisperService, push: PushSender) {

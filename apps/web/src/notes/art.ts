@@ -123,13 +123,16 @@ function inkDrops(seed: number): Drop[] {
 /** Where a drop of ink ends. */
 export const INK_EDGE = 0.485;
 
+/** Small enough that no mark is cut off at the edge of its picture. */
+export const INK_FIT = 0.84;
+
 /**
  * A person's ink mark, white on transparent. The paper was folded twice, so it mirrors both ways.
  * Marks that mirror only once look like insects and people.
  */
-export function inkMark(seed: number, size = 640): HTMLCanvasElement {
+export function inkMark(seed: number, size = 640, fit = 1): HTMLCanvasElement {
   const noise = noise2(seed + 99);
-  const amounts = inkAmounts(seed, size);
+  const amounts = inkAmounts(seed, size, fit);
   return pixels(size, size, (px, py) => {
     const amount = amounts[py * size + px] as number;
     const edge = smooth(INK_EDGE, INK_EDGE + 0.04, amount);
@@ -141,15 +144,19 @@ export function inkMark(seed: number, size = 640): HTMLCanvasElement {
   });
 }
 
-/** How much ink there is in each pixel. The paper stays clean below `INK_EDGE`. */
-export function inkAmounts(seed: number, size: number): Float32Array {
+/**
+ * How much ink there is in each pixel. The paper stays clean below `INK_EDGE`. Some marks are wider
+ * than the picture. A smaller `fit` leaves room for them.
+ */
+export function inkAmounts(seed: number, size: number, fit = 1): Float32Array {
+  const unit = size * fit;
   const noise = noise2(seed + 99);
   const half = size / 2;
   // How much ink there is in one quarter.
   const ink = new Float32Array(half * half);
   for (const drop of inkDrops(seed)) {
-    const reach = drop.size * 3.2 * size;
-    const sharpness = 1 / (2 * (drop.size * size) ** 2);
+    const reach = drop.size * 3.2 * unit;
+    const sharpness = 1 / (2 * (drop.size * unit) ** 2);
     const add = (cx: number, cy: number) => {
       const right = Math.min(half, cx + reach);
       const bottom = Math.min(half, cy + reach);
@@ -163,7 +170,7 @@ export function inkAmounts(seed: number, size: number): Float32Array {
     };
     // Ink near a fold also comes through from the other side.
     for (const x of drop.x ? [drop.x, -drop.x] : [0]) {
-      for (const y of drop.y ? [drop.y, -drop.y] : [0]) add(x * size, y * size);
+      for (const y of drop.y ? [drop.y, -drop.y] : [0]) add(x * unit, y * unit);
     }
   }
   const inkAt = (x: number, y: number) => {
@@ -179,14 +186,14 @@ export function inkAmounts(seed: number, size: number): Float32Array {
     const py = Math.floor(i / size);
     const x = Math.abs(px - half + 0.5);
     const y = Math.abs(py - half + 0.5);
-    const mx = (x / size) * 9;
-    const my = (y / size) * 9;
+    const mx = (x / unit) * 9;
+    const my = (y / unit) * 9;
     // Fine differences between the quarters, because no fold is perfect.
-    const rx = (px / size) * 42;
-    const ry = (py / size) * 42;
+    const rx = (px / unit) * 42;
+    const ry = (py / unit) * 42;
     return inkAt(
-      x + (noise(mx, my) * 0.013 + noise(rx, ry) * 0.0022) * size,
-      y + (noise(mx + 50, my) * 0.013 + noise(rx, ry + 90) * 0.0022) * size,
+      x + (noise(mx, my) * 0.013 + noise(rx, ry) * 0.0022) * unit,
+      y + (noise(mx + 50, my) * 0.013 + noise(rx, ry + 90) * 0.0022) * unit,
     );
   });
 }

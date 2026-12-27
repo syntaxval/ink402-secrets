@@ -132,7 +132,7 @@ export class Person {
     look?: { design: string; seed: number },
   ): Promise<string> {
     const { contractId } = await this.list();
-    if (!contractId) throw new Error("The whisper contract isn't deployed yet");
+    if (!contractId) throw new Error("Selling isn't set up yet");
     const sealed = await sealText(text, this.wallet.master, contractId);
     const authorization = await new WhisperContract(contractId).signSeal(
       this.wallet.address,
@@ -244,7 +244,7 @@ export class Person {
     });
     const teller = this.wallet.address;
     await this.api("POST", "/api/whisper/answers", { id, buyer, teller, key, hint });
-    if (await this.undelivered()) throw new Error("The answer isn't on Stellar yet");
+    if (await this.undelivered()) throw new Error("The last answer hasn't arrived yet");
   }
 
   /** Answer one buyer without having looked at the secret before. False if someone else did. */
@@ -279,7 +279,7 @@ export class Person {
       new WhisperContract(contractId).secret(id),
       this.api<{ box: string }>("GET", `/api/whisper/secrets/${id}`),
     ]);
-    if (!secret) throw new Error("This secret isn't on Stellar");
+    if (!secret) throw new Error("This secret isn't for sale");
     if ((await sha256(box)) !== secret.textHash) throw new Error("The scrambled text was changed");
     return { ...secret, box };
   }

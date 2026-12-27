@@ -18,3 +18,13 @@ export const howManyKnow = (buyers: number) =>
 
 /** Everyone's ink mark comes from their wallet. */
 export const markSeedOf = (wallet: string) => seedFrom(wallet);
+
+/** Everything someone pays, together. */
+export const add = (...units: string[]) =>
+  String(units.reduce((sum, one) => sum + BigInt(one), 0n));
+
+/** What a fee is for. The first payment also covers the opening of the wallet. */
+export function feeParts(fee: string, opening: string, what: string) {
+  const own = `${usd(String(BigInt(fee) - BigInt(opening)))} for ${what}`;
+  return opening === "0" ? own : `${own}, ${usd(opening)} for your new wallet`;
+}

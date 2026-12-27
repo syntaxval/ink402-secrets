@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { INK_EDGE, inkAmounts } from "../../notes/art.js";
+import { INK_EDGE, INK_FIT, inkAmounts } from "../../notes/art.js";
 import { lerp, smooth } from "../../notes/drawing.js";
 
 const SIZE = 300;
@@ -25,7 +25,7 @@ export function LiveInk({ seed }: { seed?: number }) {
     ).map(Number);
     let from: Float32Array = new Float32Array(SIZE * SIZE);
     let shownSeed = last.current ?? randomSeed();
-    let to = inkAmounts(shownSeed, SIZE);
+    let to = inkAmounts(shownSeed, SIZE, INK_FIT);
     let start: number | undefined;
     let frame = 0;
 
@@ -56,7 +56,7 @@ export function LiveInk({ seed }: { seed?: number }) {
       if (gone > FLOW_MS + (isWanted ? REST_MS : 0) && last.current !== shownSeed) {
         from = to;
         shownSeed = last.current ?? randomSeed();
-        to = inkAmounts(shownSeed, SIZE);
+        to = inkAmounts(shownSeed, SIZE, INK_FIT);
         start = undefined;
         return;
       }

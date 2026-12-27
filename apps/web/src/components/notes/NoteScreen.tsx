@@ -7,7 +7,7 @@ import { loadHands } from "../../notes/sheet.js";
 import { InkMark } from "./InkMark.js";
 import { StageScreen, useClearedTable } from "./stage.js";
 import { useFees, useGoOn, type WalletNeed } from "./use-fees.js";
-import { howManyKnow, markSeedOf, place, usd } from "./words.js";
+import { add, feeParts, howManyKnow, markSeedOf, place, usd } from "./words.js";
 
 /** How long a buyer's money waits for an answer, in ledgers of about 5 seconds. */
 const WAITING_TIMES = [
@@ -75,6 +75,7 @@ export function NoteScreen({
       queryClient.setQueryData(progressKey, waiting);
       void queryClient.invalidateQueries({ queryKey: ["whisper", "own"] });
       void queryClient.invalidateQueries({ queryKey: ["whisper", "balance"] });
+      void queryClient.invalidateQueries({ queryKey: ["whisper", "fees"] });
     },
   });
   useGoOn(need, person !== null && state === "new", fees.data, "ask", buy.mutate);
@@ -111,6 +112,7 @@ export function NoteScreen({
       <StageScreen
         {...shared}
         title={`${who} is passing it to you`}
+        middleView="marks"
         middle={
           <Knowers knowers={knowers} more={0} teller={heardFrom} isLeaving={play.isArriving} />
         }
@@ -124,11 +126,12 @@ export function NoteScreen({
         {...shared}
         title={state === "overdue" ? "Nobody answered in time" : "Waiting for someone who knows"}
         error={error}
+        middleView={play.hasMarks ? "marks" : ""}
         middle={play.hasMarks && <Knowers knowers={knowers} more={more} />}
       >
         {state === "overdue"
           ? `Your ${usd(secret.price)} is on its way back.`
-          : `Your ${usd(secret.price)} is waiting too. If nobody answers in time, you get it back. You can leave this page.`}
+          : `If nobody answers in time, you get your ${usd(secret.price)} back. You can leave this page.`}
       </StageScreen>
     );
   }
@@ -139,6 +142,7 @@ export function NoteScreen({
       <StageScreen
         {...shared}
         title={secret.title}
+        middleView={plainText ? "plain" : ""}
         middle={plainText || <p className="only-read-aloud">{play.isOpen && text.data}</p>}
         onNoteClick={isPlain || hasNo3d ? undefined : play.turn}
         actions={
@@ -175,36 +179,38 @@ export function NoteScreen({
       </StageScreen>
     );
   }
+  const total = fees.data ? usd(add(secret.price, fees.data.ask)) : "";
   if (buy.isPending) {
     return (
-      <StageScreen {...shared} title={`Paying ${usd(secret.price)}`} isBusy>
-        Stellar is taking your payment and keeps it safe until you have the note. This takes about
-        ten seconds.
+      <StageScreen {...shared} title={`Paying ${total}`} isBusy>
+        Your money is kept safe until you have the note. This takes about ten seconds.
       </StageScreen>
     );
   }
   const pay = () => {
     if (person) buy.mutate();
-    else if (fees.data) {
-      const total = BigInt(secret.price) + BigInt(fees.data.ask);
-      need.onNeedWallet(`pay ${usd(String(total))}`, fees.data.ask);
-    }
+    else if (fees.data) need.onNeedWallet(`pay ${total}`, fees.data.ask);
   };
   return (
     <StageScreen
       {...shared}
       title={secret.title}
       error={error}
-      note={fees.data && `plus ${usd(fees.data.ask)} network fee${openingPart(fees.data.opening)}`}
+      isReady={error !== null || (state === "new" && fees.data !== undefined)}
+      note={
+        fees.data &&
+        `All included: ${usd(secret.price)} for the note, ${feeParts(fees.data.ask, fees.data.opening, "delivery")}`
+      }
       actions={
-        state === "new" && (
-          <button type="button" className="main" disabled={!fees.data} onClick={pay}>
-            Pay {usd(secret.price)}
+        state === "new" &&
+        fees.data && (
+          <button type="button" className="main" onClick={pay}>
+            Pay {total}
           </button>
         )
       }
     >
-      {wasReturned && "Nobody answered last time, so you got the price back. "}
+      {wasReturned && "Nobody answered last time, so you got your money back. "}
       {howManyKnow(secret.buyers)}.
       {state === "new" && (
         <>
@@ -220,15 +226,11 @@ export function NoteScreen({
               </option>
             ))}
           </select>
-          {" you get the price back."}
+          {` you get ${usd(secret.price)} back.`}
         </>
       )}
     </StageScreen>
   );
-}
-
-export function openingPart(opening: string) {
-  return opening === "0" ? "" : `, with ${usd(opening)} for opening your wallet`;
 }
 
 /** The first people who know a secret, always with the one who told this person. */
@@ -320,7 +322,8 @@ function usePlay({
         return;
       }
       if (scene === "sealed") {
-        director.put(content);
+        if (last === "waiting") void director.comeBack(content);
+        else director.put(content);
       } else if (scene === "waiting") {
         if (last === "sealed") await director.leave();
         else director.hide(content);

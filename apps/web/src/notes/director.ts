@@ -18,6 +18,9 @@ export class Director {
   /** What the camera frames while two notes change places. */
   private framed: [number, number] | null = null;
   private readonly pointer = { x: 0, y: 0, toX: 0, toY: 0 };
+  /** Where the note has to fit in the end. It gets there softly when the text below changes. */
+  private margins: Margins | null = null;
+  private size = "";
   /** How far the note drifts, from 0 to 1. */
   private drift = 0;
   private isDrifting = false;
@@ -25,13 +28,15 @@ export class Director {
 
   constructor(canvas: HTMLCanvasElement) {
     this.table = new Table(canvas);
+    canvas.dataset.empty = "";
     const loop = (now: number) => {
       this.frame = requestAnimationFrame(loop);
       this.movement?.step(now);
       this.moveTable(now);
+      this.moveMargins();
       if (!this.isDirty || !this.note) return;
       this.table.render(this.framed ?? this.note.size);
-      this.table.canvas.style.visibility = "visible";
+      delete this.table.canvas.dataset.empty;
       this.isDirty = false;
     };
     this.frame = requestAnimationFrame(loop);
@@ -48,13 +53,18 @@ export class Director {
   empty() {
     this.movement?.finish();
     this.clear();
-    this.table.canvas.style.visibility = "hidden";
+    this.table.canvas.dataset.empty = "";
   }
 
   resize(width: number, height: number, margins: Margins) {
     this.table.closest = width < NARROW ? 2.1 : 4;
-    this.table.margins = margins;
-    this.table.resize(width, height, Math.min(window.devicePixelRatio, 2));
+    this.margins = margins;
+    const pixelRatio = Math.min(window.devicePixelRatio, 2);
+    const size = `${width} ${height} ${pixelRatio}`;
+    if (size === this.size) return;
+    this.size = size;
+    this.table.margins = { ...margins };
+    this.table.resize(width, height, pixelRatio);
     this.isDirty = true;
   }
 
@@ -148,6 +158,19 @@ export class Director {
     });
   }
 
+  /** The note slides back in, because nobody could pass it on. */
+  async comeBack(content: NoteContent) {
+    this.hide(content);
+    const { note } = this;
+    if (!note) return;
+    const away = this.offScreen;
+    await this.move(1000, (t) => {
+      const far = 1 - easeBoth(t);
+      note.group.position.x = away * far;
+      note.group.rotation.z = note.tilt - 0.4 * far;
+    });
+  }
+
   /** Only the table, in the colour of this note. */
   hide(content: NoteContent) {
     this.put(content);
@@ -221,6 +244,18 @@ export class Director {
       draw(0);
       this.movement = { step, finish };
     });
+  }
+
+  private moveMargins() {
+    if (!this.margins) return;
+    const now = this.table.margins;
+    for (const side of ["top", "bottom", "side"] as const) {
+      const left = this.margins[side] - now[side];
+      if (left === 0) continue;
+      now[side] =
+        Math.abs(left) < 0.0005 || this.isCalm ? this.margins[side] : now[side] + left * 0.09;
+      this.isDirty = true;
+    }
   }
 
   private moveTable(now: number) {
