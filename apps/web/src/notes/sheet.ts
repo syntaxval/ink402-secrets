@@ -65,15 +65,15 @@ export interface Side {
 }
 
 const PLAIN = "rgb(0 240 0)";
-export const shiny = (roughness: number) => `rgb(0 ${roughness} 255)`;
+const shiny = (roughness: number) => `rgb(0 ${roughness} 255)`;
 
-export interface StampOptions {
+interface StampOptions {
   isMetal?: boolean;
   isPressed?: boolean;
   alpha?: number;
 }
 
-export interface WriteOptions {
+interface WriteOptions {
   /** The largest letters, for a short secret. */
   max: number;
   lineHeight?: number;

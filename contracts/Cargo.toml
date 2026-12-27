@@ -2,8 +2,6 @@
 resolver = "2"
 members = [
     "passkey-account",
-    "budget-vault",
-    "auction",
     "whisper",
 ]
 

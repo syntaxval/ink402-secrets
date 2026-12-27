@@ -5,7 +5,7 @@ import type { Context, MiddlewareHandler } from "hono";
 const MAX_TRACKED_KEYS = 50_000;
 
 /** Counts events per key, and starts again when the window is over. Kept in memory. */
-export class RateLimiter {
+class RateLimiter {
   private readonly windows = new Map<string, { count: number; resetsAt: number }>();
 
   constructor(
@@ -37,7 +37,7 @@ export class RateLimiter {
  * The caller's network address. X-Forwarded-For can be faked, so it only counts when
  * INK402_TRUST_PROXY=1 says a proxy we control adds the last entry.
  */
-export function clientAddress(c: Context): string {
+function clientAddress(c: Context): string {
   if (process.env.INK402_TRUST_PROXY === "1") {
     const last = c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim();
     if (last) return last;
@@ -49,7 +49,7 @@ export function clientAddress(c: Context): string {
   }
 }
 
-export function tooManyRequests(c: Context, waitSeconds: number) {
+function tooManyRequests(c: Context, waitSeconds: number) {
   c.header("Retry-After", String(waitSeconds));
   return c.json({ error: `Too many requests. Try again in ${waitText(waitSeconds)}.` }, 429);
 }

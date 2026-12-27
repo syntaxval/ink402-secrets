@@ -1,12 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { usdcToAtomicUnits } from "@ink402/shared";
 import {
   buyerKeys,
+  findWallet,
   MIN_LEDGERS_TO_ANSWER,
+  openWallet,
   Person,
   sealText,
-  signWithKeypair,
+  signNotice,
+  signWithWords,
   unwrap,
   WhisperContract,
   wrapFor,
@@ -61,17 +65,12 @@ function createStorage() {
 const randomMaster = () => randomBytes(32).toString("hex");
 
 async function createPerson() {
-  const response = await fetch(`${API}/api/demo/account`, { method: "POST" });
-  const { secretKey, error } = (await response.json()) as { secretKey?: string; error?: string };
-  if (!secretKey) throw new Error(error ?? "No test wallet");
-  const keypair = Keypair.fromSecret(secretKey);
-  const wallet = {
-    address: keypair.publicKey(),
-    sign: signWithKeypair(keypair),
-    master: randomMaster(),
-  };
+  const words = Keypair.random();
+  const master = randomMaster();
+  const address = await openWallet(words, master, null, API);
+  const wallet = { address, sign: signWithWords(words), master };
   const storage = createStorage();
-  return { wallet, storage, person: new Person(wallet, storage, API) };
+  return { words, wallet, storage, person: new Person(wallet, storage, API) };
 }
 
 const [author, anna, ben, carl] = await Promise.all([
@@ -85,25 +84,22 @@ const start = await author.person.list();
 if (!start.contractId) throw new Error("Run deploy-whisper.ts first");
 const contract = new WhisperContract(start.contractId);
 const treasury = (await author.person.fees()).helper;
-const FEE = 200_000n; // $0.02
-/** The same for everyone here, because the server didn't open these wallets for them. */
-const FEES = await author.person.fees();
+/** What someone pays now. Their first payment also covers the opening of their wallet. */
+const feeOf = async (who: typeof anna, action: "seal" | "ask") =>
+  BigInt((await who.person.fees())[action]);
 
 /** USDC in units of 0.0000001. */
 async function balance(owner: string): Promise<bigint> {
-  const response = await fetch(`https://horizon-testnet.stellar.org/accounts/${owner}`);
-  const { balances } = (await response.json()) as {
-    balances: Array<{ asset_code?: string; balance: string }>;
-  };
-  const usdc = balances.find((entry) => entry.asset_code === "USDC");
-  return BigInt((usdc?.balance ?? "0").replace(".", ""));
+  const response = await fetch(`${API}/api/wallets/${owner}/balance`);
+  const { balanceUsdc } = (await response.json()) as { balanceUsdc: string };
+  return BigInt(usdcToAtomicUnits(balanceUsdc));
 }
 const balances = () =>
   Promise.all([author, anna, ben].map(({ wallet }) => balance(wallet.address)));
 const waitingMoney = async (who: typeof anna, secretId: string) =>
   (await contract.asked(secretId, who.wallet.address))?.paid;
 
-/** Horizon can be a few seconds behind, so wait for the numbers we expect. */
+/** The public server can be a few seconds behind, so wait for the numbers we expect. */
 async function checkMoved(name: string, before: bigint[], expected: bigint[]) {
   let moved: bigint[] = [];
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -117,11 +113,12 @@ async function checkMoved(name: string, before: bigint[], expected: bigint[]) {
 
 /** Ben seals a secret and goes offline, so nobody can answer Carl. */
 async function nobodyAnswers() {
-  const lonelyId = await ben.person.seal("Nobody will answer", "x", PRICE, FEES);
+  const lonelyId = await ben.person.seal("Nobody will answer", "x", PRICE, await ben.person.fees());
   const lonely = (await carl.person.list()).secrets.find((secret) => secret.id === lonelyId);
   if (!lonely) throw new Error("Ben's secret isn't in the list");
   const carlHad = await balance(carl.wallet.address);
-  await carl.person.buy(lonely, SHORTEST_WAIT, FEES);
+  const fee = await feeOf(carl, "ask");
+  await carl.person.buy(lonely, SHORTEST_WAIT, await carl.person.fees());
   check("Carl's price waits in the contract", (await waitingMoney(carl, lonelyId)) === PRICE);
   await until("too little time left", async () => {
     const ask = await contract.asked(lonelyId, carl.wallet.address);
@@ -135,7 +132,7 @@ async function nobodyAnswers() {
   await until("Carl's refund", async () => !(await waitingMoney(carl, lonelyId)));
   const isBack = await until(
     "Carl's money",
-    async () => (await balance(carl.wallet.address)) === carlHad - FEE,
+    async () => (await balance(carl.wallet.address)) === carlHad - fee,
   );
   check("Carl gets the price back by itself, but not the fee", isBack);
   const { state } = await carl.person.progress(lonelyId, contract.id);
@@ -144,9 +141,10 @@ async function nobodyAnswers() {
 
 const treasuryHad = await balance(treasury);
 let before = await balances();
-const id = await author.person.seal("What I do at night", text, PRICE, FEES);
-await checkMoved("the author pays the fee", before, [-FEE, 0n, 0n]);
-check("the treasury gets it", (await balance(treasury)) === treasuryHad + FEE);
+const authorFee = await feeOf(author, "seal");
+const id = await author.person.seal("What I do at night", text, PRICE, await author.person.fees());
+await checkMoved("the author pays the fee", before, [-authorFee, 0n, 0n]);
+check("the treasury gets it", (await balance(treasury)) === treasuryHad + authorFee);
 // This one takes about 3 minutes, so everything else happens at the same time.
 const benHad = await balance(ben.wallet.address);
 const refund = nobodyAnswers();
@@ -155,10 +153,15 @@ const listed = (await anna.person.list()).secrets.find((secret) => secret.id ===
 if (!listed) throw new Error("The secret isn't in the list");
 
 before = await balances();
-await anna.person.buy(listed, HOUR, FEES);
-await checkMoved("Anna pays the price and the fee", before, [0n, -PRICE - FEE, 0n]);
+const annaFee = await feeOf(anna, "ask");
+await anna.person.buy(listed, HOUR, await anna.person.fees());
+await checkMoved("Anna pays the price and the fee", before, [0n, -PRICE - annaFee, 0n]);
 check("the price waits in the contract", (await waitingMoney(anna, id)) === PRICE);
-await refuses("Anna can't pay twice", anna.person.buy(listed, HOUR, FEES), /already paid/);
+await refuses(
+  "Anna can't pay twice",
+  anna.person.buy(listed, HOUR, await anna.person.fees()),
+  /already paid/,
+);
 const first = await until(
   "the author's answer",
   async () => (await author.person.answerWaiting())[0],
@@ -170,11 +173,12 @@ check(
   progress.state === "known" && progress.number === 1 && progress.heardFrom === 0,
 );
 check("Anna reads it", (await anna.person.read(id)) === text);
-await checkMoved("the author gets all of it", before, [PRICE, -PRICE - FEE, 0n]);
+await checkMoved("the author gets all of it", before, [PRICE, -PRICE - annaFee, 0n]);
 
 // Ben pays and the author stays offline from here on.
 before = await balances();
-await ben.person.buy(listed, HOUR, FEES);
+const benFee = await feeOf(ben, "ask");
+await ben.person.buy(listed, HOUR, await ben.person.fees());
 const annaMemory = JSON.parse((await anna.storage.read(anna.person.storageKey)) ?? "");
 const annaKey: string = annaMemory.known[id].key;
 const [benAsk, junk, strangerKeys] = await Promise.all([
@@ -226,14 +230,15 @@ await refuses(
   contract.server.prepareTransaction(refundEarly),
   /Contract, #10\)/,
 );
+const carlFees = await carl.person.fees();
 await refuses(
   "nobody gets around the fee",
-  carl.person.buy(listed, HOUR, { ...FEES, ask: "0" }),
+  carl.person.buy(listed, HOUR, { ...carlFees, ask: "0" }),
   /fee has changed/,
 );
 await refuses(
   "nobody pays the fee to themselves",
-  carl.person.buy(listed, HOUR, { ...FEES, helper: carl.wallet.address }),
+  carl.person.buy(listed, HOUR, { ...carlFees, helper: carl.wallet.address }),
   /fee has changed/,
 );
 
@@ -257,13 +262,13 @@ const realBox = (await (await fetch(`${API}/api/whisper/secrets/${id}`)).json())
 lie = { "/api/whisper/secrets/": { box: junk.box } };
 await refuses(
   "Carl won't pay for a swapped text",
-  carlOnLiar.buy(listed, HOUR, FEES),
+  carlOnLiar.buy(listed, HOUR, carlFees),
   /was changed/,
 );
 lie = { "/api/whisper/secrets/": realBox };
 await refuses(
   "Carl won't pay a price that isn't on Stellar",
-  carlOnLiar.buy({ ...listed, price: "5" }, HOUR, FEES),
+  carlOnLiar.buy({ ...listed, price: "5" }, HOUR, carlFees),
   /price shown is wrong/,
 );
 // It takes Anna's answer for Ben and keeps it.
@@ -282,7 +287,51 @@ await refuses(
   annaOnLiar.answer(id, carl.wallet.address),
   /hasn't delivered/,
 );
+// It names a wallet that isn't Carl's, when he opens one and when he brings his own back.
+lie = { "/api/wallets": { address: anna.wallet.address } };
+await refuses(
+  "Carl won't use a wallet that someone else can sign for",
+  openWallet(carl.words, carl.wallet.master, null, liarUrl),
+  /isn't only yours/,
+);
+const carlsRecord = await (
+  await fetch(
+    `${API}/api/wallets/by-words/${Buffer.from(carl.words.rawPublicKey()).toString("hex")}`,
+  )
+).json();
+lie = { "/api/wallets/by-words": { ...carlsRecord, address: anna.wallet.address } };
+await refuses(
+  "Carl won't take back a wallet that isn't his",
+  findWallet(carl.words, liarUrl),
+  /isn't only yours/,
+);
 liar.close();
+check(
+  "Carl's words bring back his own",
+  (await findWallet(carl.words, API)) === carl.wallet.address,
+);
+
+// Carl tries to push out the browsers that Anna is woken in.
+const { publicKey: serverKey } = (await (await fetch(`${API}/api/whisper/push-key`)).json()) as {
+  publicKey: string;
+};
+const browser = {
+  wallet: anna.wallet.address,
+  endpoint: "https://web.push.apple.com/ink402-test",
+  p256dh: randomBytes(65).toString("base64url"),
+  auth: randomBytes(16).toString("base64url"),
+};
+async function addBrowser(master: string) {
+  const signature = await signNotice(master, { ...browser, serverKey });
+  const response = await fetch(`${API}/api/whisper/pushes`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...browser, signature }),
+  });
+  return response.ok;
+}
+check("Carl can't add a browser to Anna's wallet", !(await addBrowser(carl.wallet.master)));
+check("Anna can", await addBrowser(anna.wallet.master));
 
 // Anna loses her browser. She has only what comes from her 12 words.
 const annaAgain = new Person(anna.wallet, createStorage(), API);
@@ -314,7 +363,7 @@ check(
   progress.state === "known" && progress.number === 2 && progress.heardFrom === 1,
 );
 check("Ben reads it", (await ben.person.read(id)) === text);
-await checkMoved("the author gets 90%, Anna 10%", before, [900_000n, 100_000n, -PRICE - FEE]);
+await checkMoved("the author gets 90%, Anna 10%", before, [900_000n, 100_000n, -PRICE - benFee]);
 await refund;
 console.log(failures === 0 ? "\nAll passed" : `\n${failures} failed`);
 process.exit(failures === 0 ? 0 : 1);

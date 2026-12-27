@@ -1,3 +1,4 @@
+import { signNotice } from "@ink402/whisper";
 import { BACKGROUND_WALLET, type BackgroundWallet, whisperStorage } from "./whisper-storage.js";
 
 const SUBSCRIBE_TIMEOUT_MS = 60_000;
@@ -15,9 +16,10 @@ export async function isPushOn(address: string): Promise<boolean> {
     whisperStorage.read(BACKGROUND_WALLET),
   ]);
   if (!subscription || !saved) return false;
-  if ((JSON.parse(saved) as BackgroundWallet).address !== address) return false;
+  const wallet = JSON.parse(saved) as BackgroundWallet;
+  if (wallet.address !== address) return false;
   // The server may have lost it, so tell it again.
-  await tellServer(address, subscription);
+  await tellServer(wallet, subscription, await fetchServerKey());
   return true;
 }
 
@@ -28,11 +30,11 @@ export async function turnPushOn({ address, master }: BackgroundWallet) {
   }
   await navigator.serviceWorker.register("/whisper-worker.js");
   const { pushManager } = await navigator.serviceWorker.ready;
-  const { publicKey } = await call<{ publicKey: string }>("GET", "/api/whisper/push-key");
+  const serverKey = await fetchServerKey();
   // An old one may belong to another server key, and then the browser refuses a new one.
   await (await pushManager.getSubscription())?.unsubscribe();
   const subscription = await Promise.race([
-    pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey }),
+    pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey }),
     // Some browsers never answer when they can't reach their push service. Google's can take over 20 seconds.
     new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error("no answer")), SUBSCRIBE_TIMEOUT_MS),
@@ -43,7 +45,7 @@ export async function turnPushOn({ address, master }: BackgroundWallet) {
     );
   });
   await whisperStorage.change(BACKGROUND_WALLET, () => JSON.stringify({ address, master }));
-  await tellServer(address, subscription);
+  await tellServer({ address, master }, subscription, serverKey);
 }
 
 export async function turnPushOff() {
@@ -60,14 +62,20 @@ async function currentSubscription() {
   return (await registration?.pushManager.getSubscription()) ?? null;
 }
 
-async function tellServer(wallet: string, subscription: PushSubscription) {
-  const { endpoint, keys } = subscription.toJSON();
-  await call("POST", "/api/whisper/pushes", {
-    wallet,
-    endpoint,
-    p256dh: keys?.p256dh,
-    auth: keys?.auth,
-  });
+/** The signature proves that this browser belongs to the wallet's owner. */
+async function tellServer(
+  { address, master }: BackgroundWallet,
+  subscription: PushSubscription,
+  serverKey: string,
+) {
+  const { endpoint = "", keys } = subscription.toJSON();
+  const browser = { wallet: address, endpoint, p256dh: keys?.p256dh ?? "", auth: keys?.auth ?? "" };
+  const signature = await signNotice(master, { ...browser, serverKey });
+  await call("POST", "/api/whisper/pushes", { ...browser, signature });
+}
+
+async function fetchServerKey(): Promise<string> {
+  return (await call<{ publicKey: string }>("GET", "/api/whisper/push-key")).publicKey;
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {

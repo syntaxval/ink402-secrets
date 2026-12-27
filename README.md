@@ -19,13 +19,9 @@ packages/
 contracts/
   whisper/          # Holds a buyer's money until the key arrives
   passkey-account/  # The wallet
-  auction/          # Not used
-  budget-vault/     # Not used. It has known problems.
 docs/
   whisper-lock.md   # How selling a secret works
 ```
-
-The other files in `docs/` describe older versions.
 
 ## Set it up
 
@@ -61,7 +57,7 @@ pnpm dev
 
 ## Running a server for other people
 
-Testnet only for now. The contracts still have known problems and nobody outside the project has reviewed them.
+Testnet only for now. Nobody outside the project has reviewed the contracts.
 
 | Variable             | Meaning                                                                                                                                                             |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -83,5 +79,3 @@ Their keys are locked before they go into the database. The lock key is in `INK4
 This protects the wallets if someone copies the database. It doesn't protect them from someone who controls the running server.
 
 To keep the treasury key off the server completely, set `INK402_TREASURY_ADDRESS` to a wallet of your own before you run `create-treasury.ts`.
-
-Keys saved by older versions are locked on the next start. Old backups may still contain the unlocked ones.

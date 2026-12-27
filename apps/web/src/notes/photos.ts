@@ -2,7 +2,7 @@ import type { NoteContent } from "./folded-note.js";
 import { loadHands } from "./sheet.js";
 import { Table } from "./table.js";
 
-export const PHOTO = { width: 640, height: 800 };
+const PHOTO = { width: 640, height: 800 };
 
 /** Pictures of a folded note: lying there, and with its flap lifted. */
 export interface NotePhotos {

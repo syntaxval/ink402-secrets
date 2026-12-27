@@ -1,21 +1,7 @@
 /// <reference lib="dom" />
 
-export interface WebAuthnAssertionPayload {
-  /** WebAuthn credential ID (base64url) identifying which registered passkey signed. */
-  credentialId: string;
-  /** Low-S normalized 64-byte raw secp256r1 signature (r || s), base64 encoded. */
-  signatureBase64: string;
-  /** Raw WebAuthn authenticatorData bytes, base64 encoded. */
-  authenticatorDataBase64: string;
-  /** Raw UTF-8 WebAuthn clientDataJSON bytes, base64 encoded. */
-  clientDataJsonBase64: string;
-}
-
-export interface CreatedPasskeyCredential {
-  credentialIdBase64Url: string;
-  /** 65-byte uncompressed P-256 public key (0x04 || x || y) in lowercase hex. */
-  publicKeyHex: string;
-}
+import type { xdr } from "@stellar/stellar-sdk";
+import { passkeySignature } from "./signatures.js";
 
 // NIST P-256 curve order N and half-order N/2 for Soroban secp256r1 low-S normalization
 const P256_ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
@@ -34,7 +20,7 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
   return bytesToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export function base64UrlToBytes(encoded: string): Uint8Array {
+function base64UrlToBytes(encoded: string): Uint8Array {
   const padded = encoded.replace(/-/g, "+").replace(/_/g, "/");
   const padLen = (4 - (padded.length % 4)) % 4;
   const b64 = padded + "=".repeat(padLen);
@@ -160,20 +146,19 @@ function mapWebAuthnError(err: unknown): Error {
 
 /**
  * Register a new ES256 (secp256r1) discoverable Passkey in the browser
- * and extract its 65-byte uncompressed public key for Soroban PasskeyAccount deployment.
+ * and extract its 65-byte uncompressed public key.
  */
-export async function createPasskeyCredential(params: {
+export async function createPasskey(params: {
   rpId: string;
   rpName: string;
   userName: string;
-  displayName?: string;
-  challenge?: Uint8Array;
-}): Promise<CreatedPasskeyCredential> {
+  displayName: string;
+}): Promise<{ credentialId: string; publicKeyHex: string }> {
   if (typeof PublicKeyCredential === "undefined" || !navigator.credentials) {
     throw new Error("WebAuthn Passkeys are not supported in this browser.");
   }
 
-  const challenge = params.challenge ?? globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const challenge = globalThis.crypto.getRandomValues(new Uint8Array(32));
   const userId = globalThis.crypto.getRandomValues(new Uint8Array(16));
 
   let credential: Credential | null;
@@ -184,7 +169,7 @@ export async function createPasskeyCredential(params: {
         user: {
           id: userId,
           name: params.userName,
-          displayName: params.displayName ?? params.userName,
+          displayName: params.displayName,
         },
         challenge: challenge as BufferSource,
         pubKeyCredParams: [{ type: "public-key", alg: -7 }], // ES256 (secp256r1)
@@ -213,69 +198,47 @@ export async function createPasskeyCredential(params: {
 
   const pubKey65 = extractP256PublicKeyFromSpki(new Uint8Array(spkiBuffer));
   return {
-    credentialIdBase64Url: bytesToBase64Url(new Uint8Array(credential.rawId)),
+    credentialId: bytesToBase64Url(new Uint8Array(credential.rawId)),
     publicKeyHex: bytesToHex(pubKey65),
   };
 }
 
-/**
- * Browser WebAuthn Passkey signer for Soroban CustomAccountInterface (__check_auth) smart accounts.
- */
-export class PasskeySigner {
-  readonly kind = "passkey" as const;
-  readonly contractAddress: string;
-  readonly credentialIdBase64Url: string;
-
-  constructor(contractAddress: string, credentialIdBase64Url: string) {
-    this.contractAddress = contractAddress;
-    this.credentialIdBase64Url = credentialIdBase64Url;
+/** Ask for Touch ID, Face ID or a PIN, and sign a hash for the wallet contract. */
+export async function signWithPasskey(
+  credentialId: string,
+  rpId: string,
+  hashHex: string,
+): Promise<xdr.ScVal> {
+  if (typeof PublicKeyCredential === "undefined" || !navigator.credentials) {
+    throw new Error("WebAuthn Passkeys are not supported in this browser.");
   }
 
-  async getAddress(): Promise<string> {
-    return this.contractAddress;
+  let assertion: Credential | null;
+  try {
+    assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge: hexToBytes(hashHex) as BufferSource,
+        rpId,
+        allowCredentials: [
+          { type: "public-key", id: base64UrlToBytes(credentialId) as BufferSource },
+        ],
+        userVerification: "required",
+        timeout: 60_000,
+      },
+    });
+  } catch (err) {
+    throw mapWebAuthnError(err);
   }
 
-  /**
-   * Sign a 32-byte Soroban authorization entry preimage hash via Touch ID / Face ID / Passkey.
-   */
-  async signSorobanAuthHash(
-    authEntryHashHex: string,
-    rpId: string,
-  ): Promise<WebAuthnAssertionPayload> {
-    if (typeof PublicKeyCredential === "undefined" || !navigator.credentials) {
-      throw new Error("WebAuthn Passkeys are not supported in this browser.");
-    }
-
-    const challengeBytes = hexToBytes(authEntryHashHex);
-    const credIdBytes = base64UrlToBytes(this.credentialIdBase64Url);
-
-    let assertion: Credential | null;
-    try {
-      assertion = await navigator.credentials.get({
-        publicKey: {
-          challenge: challengeBytes as BufferSource,
-          rpId,
-          allowCredentials: [{ type: "public-key", id: credIdBytes as BufferSource }],
-          userVerification: "required",
-          timeout: 60_000,
-        },
-      });
-    } catch (err) {
-      throw mapWebAuthnError(err);
-    }
-
-    if (!(assertion instanceof PublicKeyCredential)) {
-      throw new Error("Passkey authentication returned no assertion.");
-    }
-
-    const response = assertion.response as AuthenticatorAssertionResponse;
-    const compactSig = derToCompactLowSP256(new Uint8Array(response.signature));
-
-    return {
-      credentialId: this.credentialIdBase64Url,
-      signatureBase64: bytesToBase64(compactSig),
-      authenticatorDataBase64: bytesToBase64(new Uint8Array(response.authenticatorData)),
-      clientDataJsonBase64: bytesToBase64(new Uint8Array(response.clientDataJSON)),
-    };
+  if (!(assertion instanceof PublicKeyCredential)) {
+    throw new Error("Passkey authentication returned no assertion.");
   }
+
+  const response = assertion.response as AuthenticatorAssertionResponse;
+  return passkeySignature({
+    credentialId,
+    authenticatorData: new Uint8Array(response.authenticatorData),
+    clientDataJson: new Uint8Array(response.clientDataJSON),
+    signature: derToCompactLowSP256(new Uint8Array(response.signature)),
+  });
 }

@@ -6,7 +6,7 @@ import type { Context } from "hono";
  * and production HTTPS domains without manual config changes.
  */
 export function resolveRequestRpId(c: Context): string {
-  const envOverride = process.env.WEBAUTHN_RP_ID?.trim() || process.env.PASSKEY_RP_ID?.trim();
+  const envOverride = process.env.WEBAUTHN_RP_ID?.trim();
   if (envOverride) return envOverride;
 
   const origin = c.req.header("origin");

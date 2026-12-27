@@ -1,6 +1,7 @@
+import type { WalletRecord } from "@ink402/whisper";
 import { eq } from "drizzle-orm";
 import { createDbClient, type Ink402Db } from "./db/client.js";
-import { systemAccounts, userProfiles } from "./db/schema.js";
+import { systemAccounts, wallets } from "./db/schema.js";
 import { KeyVault } from "./lib/key-vault.js";
 
 /** The server's own wallets, and the addresses of its contracts. */
@@ -9,12 +10,6 @@ export interface SystemAccountRecord {
   publicKey: string;
   secretKey: string;
   creationTxHash: string | null;
-}
-
-export interface WalletKeys {
-  passkey: { credentialId: string; publicKeyHex: string } | null;
-  /** The public key from the owner's 12 words, in hex. */
-  recoveryKey: string | null;
 }
 
 export class Store {
@@ -36,8 +31,6 @@ export class Store {
     if (KeyVault.isLocked(record.secretKey)) {
       return { ...record, secretKey: this.openVault().unlock(record) };
     }
-    // Saved before keys were locked. Saving it again locks it.
-    if (KeyVault.isUnlockedWalletKey(record.secretKey)) await this.saveSystemAccount(record);
     return record;
   }
 
@@ -55,16 +48,24 @@ export class Store {
       });
   }
 
-  async saveWallet(walletAddress: string, { passkey, recoveryKey }: WalletKeys) {
-    await this.db.insert(userProfiles).values({ walletAddress, ...passkey, recoveryKey });
+  async saveWallet(address: string, { passkey, ...record }: WalletRecord) {
+    await this.db.insert(wallets).values({ address, ...passkey, ...record });
   }
 
-  async findWalletByRecoveryKey(recoveryKey: string): Promise<string | null> {
+  async findWallet(words: string): Promise<(WalletRecord & { address: string }) | null> {
+    const [row] = await this.db.select().from(wallets).where(eq(wallets.words, words));
+    if (!row) return null;
+    const { address, credentialId, publicKeyHex, noticeKey, signature } = row;
+    const passkey = credentialId && publicKeyHex ? { credentialId, publicKeyHex } : null;
+    return { address, words, passkey, noticeKey, signature };
+  }
+
+  async noticeKeyOf(address: string): Promise<string | null> {
     const [row] = await this.db
-      .select({ wallet: userProfiles.walletAddress })
-      .from(userProfiles)
-      .where(eq(userProfiles.recoveryKey, recoveryKey));
-    return row?.wallet ?? null;
+      .select({ noticeKey: wallets.noticeKey })
+      .from(wallets)
+      .where(eq(wallets.address, address));
+    return row?.noticeKey ?? null;
   }
 
   /** Opened on first use, because most commands never touch a wallet key. */

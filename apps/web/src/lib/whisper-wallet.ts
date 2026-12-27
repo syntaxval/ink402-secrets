@@ -1,17 +1,12 @@
-import {
-  buildEd25519SignatureScVal,
-  buildWebAuthnSignatureScVal,
-  PasskeySigner,
-  recoverySignerId,
-} from "@ink402/signers";
-import { Person } from "@ink402/whisper";
+import { signWithPasskey } from "@ink402/signers";
+import { findWallet, openWallet, Person, signWithWords } from "@ink402/whisper";
 import { Keypair } from "@stellar/stellar-sdk";
 import { deriveKeypairFromRecoveryPhrase, deriveSecretsKey } from "./recovery-phrase.js";
-import { findWallet, openPasskeyWallet, openWallet } from "./wallet-api.js";
+import { createWalletPasskey } from "./wallet-api.js";
 import { turnPushOff } from "./whisper-push.js";
 import { whisperStorage } from "./whisper-storage.js";
 
-const STORAGE_KEY = "ink402_whisper_wallet";
+const STORAGE_KEY = "ink402_wallet";
 
 /** What this browser keeps. The 12 words themselves are never saved. */
 export interface WhisperWallet {
@@ -34,59 +29,59 @@ export async function removeWallet(wallet: WhisperWallet) {
   await turnPushOff().catch(() => {});
   const { storageKey } = createPerson(wallet);
   await whisperStorage.remove(storageKey);
-  // Older versions kept the keys here.
-  window.localStorage.removeItem(storageKey);
   window.localStorage.removeItem(STORAGE_KEY);
 }
 
 export async function createWallet(phrase: string, withPasskey: boolean): Promise<WhisperWallet> {
-  const { master, keypair, publicKeyHex } = await readWords(phrase);
+  const { master, keypair } = await readWords(phrase);
   if (withPasskey) {
-    const { address, credentialId, rpId } = await openPasskeyWallet(publicKeyHex);
+    const { rpId, ...passkey } = await createWalletPasskey();
+    const address = await openWallet(keypair, master, passkey);
+    const { credentialId } = passkey;
     return save({ address, master, signer: { kind: "passkey", credentialId, rpId } });
   }
   return save({
-    address: await openWallet({ recoveryKeyHex: publicKeyHex }),
+    address: await openWallet(keypair, master, null),
     master,
     signer: { kind: "words", secretKey: keypair.secret() },
   });
 }
 
 export async function restoreWallet(phrase: string): Promise<WhisperWallet> {
-  const { master, keypair, publicKeyHex } = await readWords(phrase);
+  const { master, keypair } = await readWords(phrase);
   return save({
-    address: await findWallet(publicKeyHex),
+    address: await findWallet(keypair),
     master,
     signer: { kind: "words", secretKey: keypair.secret() },
   });
 }
 
 export function createPerson({ address, master, signer }: WhisperWallet): Person {
-  return new Person({ address, master, sign: signWith(address, signer) }, whisperStorage);
+  return new Person({ address, master, sign: signWith(signer) }, whisperStorage);
 }
 
-function signWith(address: string, signer: WhisperWallet["signer"]) {
-  if (signer.kind === "passkey") {
-    const passkey = new PasskeySigner(address, signer.credentialId);
-    return async (hashHex: string) =>
-      buildWebAuthnSignatureScVal(await passkey.signSorobanAuthHash(hashHex, signer.rpId));
-  }
-  const keypair = Keypair.fromSecret(signer.secretKey);
-  return async (hashHex: string) =>
-    buildEd25519SignatureScVal({
-      signerId: recoverySignerId(keypair.rawPublicKey()),
-      signatureBase64: Buffer.from(keypair.sign(Buffer.from(hashHex, "hex"))).toString("base64"),
-    });
+function signWith(signer: WhisperWallet["signer"]) {
+  if (signer.kind === "words") return signWithWords(Keypair.fromSecret(signer.secretKey));
+  return (hashHex: string) => signWithPasskey(signer.credentialId, signer.rpId, hashHex);
 }
 
 async function readWords(phrase: string) {
   const { secretKey } = await deriveKeypairFromRecoveryPhrase(phrase);
-  const keypair = Keypair.fromSecret(secretKey);
-  return {
-    master: await deriveSecretsKey(phrase),
-    keypair,
-    publicKeyHex: Buffer.from(keypair.rawPublicKey()).toString("hex"),
-  };
+  return { master: await deriveSecretsKey(phrase), keypair: Keypair.fromSecret(secretKey) };
+}
+
+/**
+ * The wallets from before 28 December 2026 are gone. This clears what browsers still have of them.
+ * It can be deleted once everyone has opened the page again.
+ */
+export function forgetOldWallets() {
+  const old = Object.keys(window.localStorage).filter(
+    (key) => key.startsWith("ink402") && key !== STORAGE_KEY,
+  );
+  if (old.length === 0) return;
+  for (const key of old) window.localStorage.removeItem(key);
+  window.indexedDB.deleteDatabase("ink402-whisper");
+  turnPushOff().catch(() => {});
 }
 
 function save(wallet: WhisperWallet): WhisperWallet {

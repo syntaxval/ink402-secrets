@@ -1,11 +1,2 @@
-export {
-  bytesToHex,
-  createPasskeyCredential,
-  hexToBytes,
-  PasskeySigner,
-} from "./passkey-signer.js";
-export {
-  buildEd25519SignatureScVal,
-  buildWebAuthnSignatureScVal,
-  recoverySignerId,
-} from "./webauthn-scval.js";
+export { bytesToHex, createPasskey, hexToBytes, signWithPasskey } from "./passkey.js";
+export { signerName, wordsSignature } from "./signatures.js";

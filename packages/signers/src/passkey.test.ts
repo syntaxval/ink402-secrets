@@ -1,14 +1,10 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import {
-  bytesToBase64Url,
-  derToCompactLowSP256,
-  extractP256PublicKeyFromSpki,
-} from "./passkey-signer.js";
+import { bytesToBase64Url, derToCompactLowSP256, extractP256PublicKeyFromSpki } from "./passkey.js";
 
 const P256_HALF_ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n >> 1n;
 
-describe("PasskeySigner secp256r1 helpers", () => {
+describe("reading what a passkey returns", () => {
   it("extracts a 65-byte uncompressed P-256 public key from SPKI", () => {
     const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const spkiDer = publicKey.export({ type: "spki", format: "der" });

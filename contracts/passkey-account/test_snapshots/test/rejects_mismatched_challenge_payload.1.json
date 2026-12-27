@@ -35,23 +35,7 @@
                   "storage": [
                     {
                       "key": {
-                        "vec": [
-                          {
-                            "symbol": "PrimaryCredentialId"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "bytes": "637265642d6d61632d303031"
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "Signers"
-                          }
-                        ]
+                        "symbol": "signers"
                       },
                       "val": {
                         "map": [
@@ -60,37 +44,12 @@
                               "bytes": "637265642d6d61632d303031"
                             },
                             "val": {
-                              "map": [
+                              "vec": [
                                 {
-                                  "key": {
-                                    "symbol": "key"
-                                  },
-                                  "val": {
-                                    "vec": [
-                                      {
-                                        "symbol": "WebAuthn"
-                                      },
-                                      {
-                                        "bytes": "043ad3861a95621392516bb593ef05583ed2e5866f5cb6260a3017237fd89b90afd0961c7e37075a6791a39c61f56295b02b6d26567b615e60aa41ee1c8e83388d"
-                                      }
-                                    ]
-                                  }
+                                  "symbol": "WebAuthn"
                                 },
                                 {
-                                  "key": {
-                                    "symbol": "label"
-                                  },
-                                  "val": {
-                                    "string": "passkey"
-                                  }
-                                },
-                                {
-                                  "key": {
-                                    "symbol": "signer_id"
-                                  },
-                                  "val": {
-                                    "bytes": "637265642d6d61632d303031"
-                                  }
+                                  "bytes": "043ad3861a95621392516bb593ef05583ed2e5866f5cb6260a3017237fd89b90afd0961c7e37075a6791a39c61f56295b02b6d26567b615e60aa41ee1c8e83388d"
                                 }
                               ]
                             }

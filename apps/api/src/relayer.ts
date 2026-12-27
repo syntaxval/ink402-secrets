@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { atomicUnitsToUsdc, usdcToAtomicUnits } from "@ink402/shared";
-import { recoverySignerId } from "@ink402/signers";
+import { signersOf, WALLET_CODE_HASH, type WalletKeys } from "@ink402/whisper";
 import {
   Account,
   Address,
@@ -18,14 +18,13 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { type CallTarget, requireOwnCall } from "./authorization.js";
-import type { Store, WalletKeys } from "./store.js";
+import type { Store } from "./store.js";
 
 const HORIZON_URL = process.env.STELLAR_HORIZON_URL ?? "https://horizon-testnet.stellar.org";
 const SOROBAN_RPC_URL =
   process.env.STELLAR_SOROBAN_RPC_URL ?? "https://soroban-testnet.stellar.org";
 const FRIENDBOT_URL = "https://friendbot.stellar.org";
 const RELAYER_ROLE = "relayer";
-const WALLET_CODE_ROLE = "wasm:passkey_account";
 
 // All in stroops (10 million stroops = 1 XLM). The bid is the most we offer per operation to get
 // into a busy ledger. Stellar charges the going rate, which is usually far lower.
@@ -44,36 +43,6 @@ interface Setup {
   /** Issued by the relayer itself, so it can hand out test money. */
   testUsdc: Asset;
   usdcContractId: string;
-  walletCodeHash: string | null;
-}
-
-/** One entry of the wallet contract's `SignerRecord` list. Its fields must be in this order. */
-function signerRecord(
-  id: string,
-  kind: "WebAuthn" | "Ed25519",
-  publicKey: Buffer,
-  label: string,
-): xdr.ScVal {
-  const field = (name: string, val: xdr.ScVal) =>
-    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(name), val });
-  return xdr.ScVal.scvMap([
-    field("key", xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(kind), xdr.ScVal.scvBytes(publicKey)])),
-    field("label", nativeToScVal(label, { type: "string" })),
-    field("signer_id", xdr.ScVal.scvBytes(Buffer.from(id, "utf8"))),
-  ]);
-}
-
-function signersOf({ passkey, recoveryKey }: WalletKeys): xdr.ScVal[] {
-  const signers: xdr.ScVal[] = [];
-  if (passkey) {
-    const publicKey = Buffer.from(passkey.publicKeyHex, "hex");
-    signers.push(signerRecord(passkey.credentialId, "WebAuthn", publicKey, "passkey"));
-  }
-  if (recoveryKey) {
-    const publicKey = Buffer.from(recoveryKey, "hex");
-    signers.push(signerRecord(recoverySignerId(publicKey), "Ed25519", publicKey, "recovery"));
-  }
-  return signers;
 }
 
 /** The server's wallet on testnet. It pays the network fees, so that users don't need XLM. */
@@ -102,12 +71,10 @@ export class Relayer {
         ? Keypair.fromSecret(saved.secretKey)
         : await this.create();
     const testUsdc = new Asset("USDC", keypair.publicKey());
-    const code = await this.store.getSystemAccount(WALLET_CODE_ROLE);
     return {
       keypair,
       testUsdc,
       usdcContractId: testUsdc.contractId(Networks.TESTNET),
-      walletCodeHash: process.env.INK402_PASSKEY_WASM_HASH ?? code?.publicKey ?? null,
     };
   }
 
@@ -221,16 +188,13 @@ export class Relayer {
 
   /** Create a wallet contract that these keys can sign for, and put test money in it. */
   async openWallet(keys: WalletKeys): Promise<string> {
-    const { keypair, usdcContractId, walletCodeHash } = await this.ready();
-    if (!walletCodeHash) {
-      throw new Error("The server has no wallet code yet. Run upload-passkey-wasm.ts.");
-    }
+    const { keypair, usdcContractId } = await this.ready();
     // The keys are part of the address, so nobody can take someone's address with other keys.
-    const signers = xdr.ScVal.scvVec(signersOf(keys));
+    const signers = signersOf(keys);
     const { returnValue } = await this.submitOperation(
       Operation.createCustomContract({
         address: Address.fromString(keypair.publicKey()),
-        wasmHash: Buffer.from(walletCodeHash, "hex"),
+        wasmHash: Buffer.from(WALLET_CODE_HASH, "hex"),
         salt: createHash("sha256").update(signers.toXDR()).digest(),
         constructorArgs: [signers],
       }),
@@ -247,33 +211,6 @@ export class Relayer {
       MAX_ACCOUNT_FEE,
     );
     return wallet;
-  }
-
-  /**
-   * Create a plain Stellar account with test money, for `try-whisper.ts`. Its key goes only to the
-   * caller and is never stored.
-   */
-  async createTestAccount(): Promise<{ address: string; secretKey: string }> {
-    const created = Keypair.random();
-    const address = created.publicKey();
-    await this.withAccount((account, { keypair, testUsdc }) => {
-      const transaction = new TransactionBuilder(account, {
-        fee: FEE_BID,
-        networkPassphrase: Networks.TESTNET,
-      })
-        .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: address }))
-        .addOperation(Operation.createAccount({ destination: address, startingBalance: "0" }))
-        .addOperation(Operation.changeTrust({ source: address, asset: testUsdc }))
-        .addOperation(
-          Operation.payment({ destination: address, asset: testUsdc, amount: TEST_MONEY }),
-        )
-        .addOperation(Operation.endSponsoringFutureReserves({ source: address }))
-        .setTimeout(60)
-        .build();
-      transaction.sign(keypair, created);
-      return this.horizon.submitTransaction(transaction);
-    });
-    return { address, secretKey: created.secret() };
   }
 
   /** In USDC, such as "499.96". */

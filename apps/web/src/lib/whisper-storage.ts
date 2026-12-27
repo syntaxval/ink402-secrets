@@ -34,7 +34,7 @@ export const whisperStorage: Storage & { remove(key: string): Promise<void> } = 
 
 async function withTable(mode: IDBTransactionMode, use: (table: IDBObjectStore) => void) {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("ink402-whisper", 1);
+    const request = indexedDB.open("ink402-notes", 1);
     request.onupgradeneeded = () => request.result.createObjectStore(TABLE);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);

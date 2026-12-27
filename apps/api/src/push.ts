@@ -1,3 +1,4 @@
+import { isNoticeSignedBy } from "@ink402/whisper";
 import { StrKey } from "@stellar/stellar-sdk";
 import { desc, eq, inArray } from "drizzle-orm";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
@@ -54,7 +55,11 @@ export class PushSender {
     return (await this.loadKeys()).publicKey;
   }
 
-  async save(wallet: string, address: PushAddress) {
+  /** False if the wallet's owner didn't sign this. Otherwise anyone could push out their browsers. */
+  async save(wallet: string, address: PushAddress, signature: string): Promise<boolean> {
+    const noticeKey = await this.store.noticeKeyOf(wallet);
+    const notice = { wallet, serverKey: await this.publicKey(), ...address };
+    if (!noticeKey || !isNoticeSignedBy(noticeKey, notice, signature)) return false;
     const values = { wallet, ...address, createdAt: new Date() };
     await this.db
       .insert(whisperPushes)
@@ -67,6 +72,7 @@ export class PushSender {
       .orderBy(desc(whisperPushes.createdAt));
     const extra = saved.slice(BROWSERS_PER_WALLET).map((row) => row.endpoint);
     if (extra.length > 0) await this.forget(extra);
+    return true;
   }
 
   async forget(endpoints: string[]) {

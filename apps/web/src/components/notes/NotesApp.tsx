@@ -3,7 +3,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAnswers } from "../../lib/use-answers.js";
 import { fetchBalance } from "../../lib/wallet-api.js";
-import { createPerson, savedWallet } from "../../lib/whisper-wallet.js";
+import { createPerson, forgetOldWallets, savedWallet } from "../../lib/whisper-wallet.js";
 import { FoldScreen } from "./FoldScreen.js";
 import { MineScreen } from "./MineScreen.js";
 import { NoteGrid } from "./NoteGrid.js";
@@ -25,6 +25,8 @@ function useRoute() {
   const [name = "", id = ""] = hash.replace(/^#\/?/, "").split("/");
   return { name, id };
 }
+
+forgetOldWallets();
 
 export default function NotesApp() {
   const queryClient = useQueryClient();

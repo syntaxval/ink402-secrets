@@ -240,17 +240,3 @@ export class WhisperContract {
     return scValToNative(result.result.retval) ?? null;
   }
 }
-
-/** Sign with a plain Stellar key instead of a passkey, for scripts and AI agents. */
-export function signWithKeypair(keypair: Keypair): SignHash {
-  return async (hashHex) => {
-    const field = (name: string, value: Uint8Array) =>
-      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(name), val: bytes(bytesToHex(value)) });
-    return xdr.ScVal.scvVec([
-      xdr.ScVal.scvMap([
-        field("public_key", keypair.rawPublicKey()),
-        field("signature", keypair.sign(Buffer.from(hexToBytes(hashHex)))),
-      ]),
-    ]);
-  };
-}

@@ -1,80 +1,148 @@
-import { StrKey } from "@stellar/stellar-sdk";
+import { signNotice } from "@ink402/whisper";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { createApp, type Services } from "./app.js";
+import type { Ink402Db } from "./db/client.js";
+import { PushSender } from "./push.js";
 
 const wallet = StrKey.encodeContract(Buffer.alloc(32, 7));
-const words = "ab".repeat(32);
+const owner = Keypair.random();
+const words = Buffer.from(owner.rawPublicKey()).toString("hex");
+const noticeKey = "cd".repeat(32);
 const passkey = { credentialId: "my-key", publicKeyHex: `04${"cd".repeat(64)}` };
 
-function start(taken: string | null = null) {
+function signed(key: typeof passkey | null, by = owner) {
+  const { credentialId, publicKeyHex } = key ?? { credentialId: null, publicKeyHex: null };
+  const statement = ["ink402 wallet v1", words, credentialId, publicKeyHex, noticeKey];
+  const signature = Buffer.from(by.sign(Buffer.from(JSON.stringify(statement))));
+  return { words, passkey: key, noticeKey, signature: signature.toString("base64") };
+}
+
+function start(saved: object | null = null) {
   const saveWallet = vi.fn(async () => {});
   const openWallet = vi.fn(async () => wallet);
   const app = createApp({
-    store: { findWalletByRecoveryKey: async () => taken, saveWallet },
+    store: { findWallet: async () => saved, saveWallet },
     relayer: { openWallet, balance: async () => "499.96" },
     whisper: {},
     push: {},
   } as unknown as Services);
-  const open = (keys: object) =>
-    app.request("/api/passkey/account", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(keys),
-    });
+  const open = (record: object) => post(app, "/api/wallets", record);
   return { app, open, openWallet, saveWallet };
 }
 
+function post(app: ReturnType<typeof createApp>, path: string, body: object) {
+  return app.request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 describe("opening a wallet", () => {
-  it.each([
-    ["12 words", { recoveryKeyHex: words }, { passkey: null, recoveryKey: words }],
-    ["a passkey", passkey, { passkey, recoveryKey: null }],
-    ["both", { ...passkey, recoveryKeyHex: words }, { passkey, recoveryKey: words }],
-  ])("works with %s", async (_name, sent, keys) => {
+  it.each([null, passkey])("works with and without a passkey", async (key) => {
     const { open, openWallet, saveWallet } = start();
-    const response = await open(sent);
+    const response = await open(signed(key));
     expect(response.status).toBe(201);
-    expect(await response.json()).toEqual({ contractId: wallet });
-    expect(openWallet).toHaveBeenCalledWith(keys);
-    expect(saveWallet).toHaveBeenCalledWith(wallet, keys);
+    expect(await response.json()).toEqual({ address: wallet });
+    expect(openWallet).toHaveBeenCalledWith(signed(key));
+    expect(saveWallet).toHaveBeenCalledWith(wallet, signed(key));
   });
 
-  it("refuses missing and broken keys, and never pays for them", async () => {
-    const { open, openWallet } = start();
-    const wrong = [
+  it("refuses broken keys and other people's keys, and never pays for them", async () => {
+    const { passkey: _none, ...withoutPasskey } = signed(null);
+    for (const wrong of [
       {},
-      { recoveryKeyHex: "ab" },
-      { recoveryKeyHex: 7 },
-      { credentialId: "my-key" },
-      { ...passkey, publicKeyHex: "04ab" },
-      // Half a passkey must not quietly become a wallet without one.
-      { recoveryKeyHex: words, credentialId: "my-key" },
-    ];
-    for (const [index, keys] of wrong.entries()) {
-      // One network address may only try five times an hour.
-      expect((await open(keys)).status).toBe(index < 5 ? 400 : 429);
+      { ...signed(null), words: "ab" },
+      { ...signed(null), signature: "" },
+      { ...signed(passkey), passkey: null },
+      { ...signed(null), passkey: { credentialId: "my-key" } },
+      { ...signed(null), noticeKey: "ef".repeat(32) },
+      withoutPasskey,
+      signed(null, Keypair.random()),
+    ]) {
+      const { open, openWallet } = start();
+      expect((await open(wrong)).status).toBe(400);
+      expect(openWallet).not.toHaveBeenCalled();
     }
-    expect((await start().open(wrong.at(-1) as object)).status).toBe(400);
-    expect(openWallet).not.toHaveBeenCalled();
+  });
+
+  it("lets one network address try five times an hour", async () => {
+    const { open } = start();
+    for (let attempt = 0; attempt < 5; attempt++) expect((await open({})).status).toBe(400);
+    expect((await open(signed(null))).status).toBe(429);
   });
 
   it("gives 12 words only one wallet", async () => {
-    const { open, openWallet } = start(wallet);
-    expect((await open({ recoveryKeyHex: words })).status).toBe(409);
+    const { open, openWallet } = start({ address: wallet });
+    expect((await open(signed(null))).status).toBe(409);
     expect(openWallet).not.toHaveBeenCalled();
   });
 
   it("finds a wallet by its 12 words", async () => {
-    const found = await start(wallet).app.request(`/api/passkey/recovery/${words}`);
-    expect(await found.json()).toEqual({ contractId: wallet });
-    expect((await start().app.request(`/api/passkey/recovery/${words}`)).status).toBe(404);
+    const saved = { address: wallet, ...signed(passkey) };
+    const found = await start(saved).app.request(`/api/wallets/by-words/${words}`);
+    expect(await found.json()).toEqual(saved);
+    expect((await start().app.request(`/api/wallets/by-words/${words}`)).status).toBe(404);
+  });
+});
+
+describe("turning on notifications", () => {
+  const master = "aa".repeat(32);
+  const browser = {
+    wallet,
+    endpoint: "https://web.push.apple.com/abc",
+    p256dh: Buffer.alloc(65, 4).toString("base64url"),
+    auth: Buffer.alloc(16, 4).toString("base64url"),
+  };
+
+  async function startWithOwner() {
+    const insert = vi.fn(() => ({ values: () => ({ onConflictDoUpdate: async () => {} }) }));
+    const none = { from: () => none, where: () => none, orderBy: async () => [] };
+    const push = new PushSender(
+      { insert, select: () => none } as unknown as Ink402Db,
+      {
+        // The key that belongs to `master`.
+        noticeKeyOf: async (address: string) =>
+          address === wallet
+            ? "ef55052eeb50e8ec41d9aa3392a39a33b18ec4e50241d3dc7695c0690fd2651a"
+            : null,
+        getSystemAccount: async () => ({
+          publicKey: "server",
+          secretKey: Keypair.random().secret(),
+        }),
+      } as never,
+    );
+    const app = createApp({ store: {}, relayer: {}, whisper: {}, push } as unknown as Services);
+    return { insert, save: (body: object) => post(app, "/api/whisper/pushes", body) };
+  }
+
+  it("needs the signature of the wallet's owner", async () => {
+    const { insert, save } = await startWithOwner();
+    const notice = { ...browser, serverKey: "server" };
+    const stranger = StrKey.encodeContract(Buffer.alloc(32, 8));
+    for (const wrong of [
+      browser,
+      { ...browser, signature: "nonsense" },
+      { ...browser, signature: await signNotice("bb".repeat(32), notice) },
+      { ...browser, signature: await signNotice(master, { ...notice, serverKey: "other" }) },
+      { ...browser, signature: await signNotice(master, { ...notice, endpoint: "other" }) },
+      { ...browser, wallet: stranger, signature: await signNotice(master, notice) },
+    ]) {
+      expect((await save(wrong)).status).toBe(400);
+    }
+    expect(insert).not.toHaveBeenCalled();
+    const signature = await signNotice(master, notice);
+    expect((await save({ ...browser, signature })).status).toBe(201);
+    expect(insert).toHaveBeenCalledOnce();
   });
 });
 
 describe("the balance", () => {
   it("needs a real address", async () => {
     const { app } = start();
-    const response = await app.request(`/api/demo/account/${wallet}`);
-    expect(await response.json()).toEqual({ address: wallet, balanceUsdc: "499.96" });
-    expect((await app.request("/api/demo/account/nobody")).status).toBe(400);
+    const response = await app.request(`/api/wallets/${wallet}/balance`);
+    expect(await response.json()).toEqual({ balanceUsdc: "499.96" });
+    expect((await app.request("/api/wallets/nobody/balance")).status).toBe(400);
   });
 });

@@ -6,7 +6,6 @@
   },
   "auth": [
     [],
-    [],
     []
   ],
   "ledger": {
@@ -36,11 +35,7 @@
                   "storage": [
                     {
                       "key": {
-                        "vec": [
-                          {
-                            "symbol": "Signers"
-                          }
-                        ]
+                        "symbol": "signers"
                       },
                       "val": {
                         "map": [
@@ -49,37 +44,12 @@
                               "bytes": "7265636f766572792d776f726473"
                             },
                             "val": {
-                              "map": [
+                              "vec": [
                                 {
-                                  "key": {
-                                    "symbol": "key"
-                                  },
-                                  "val": {
-                                    "vec": [
-                                      {
-                                        "symbol": "Ed25519"
-                                      },
-                                      {
-                                        "bytes": "c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242"
-                                      }
-                                    ]
-                                  }
+                                  "symbol": "Ed25519"
                                 },
                                 {
-                                  "key": {
-                                    "symbol": "label"
-                                  },
-                                  "val": {
-                                    "string": "recovery"
-                                  }
-                                },
-                                {
-                                  "key": {
-                                    "symbol": "signer_id"
-                                  },
-                                  "val": {
-                                    "bytes": "7265636f766572792d776f726473"
-                                  }
+                                  "bytes": "c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242"
                                 }
                               ]
                             }

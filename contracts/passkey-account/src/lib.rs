@@ -4,12 +4,14 @@ use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
     contract, contracterror, contractimpl, contracttype,
     crypto::Hash,
-    panic_with_error, Bytes, BytesN, Env, Map, String, Vec,
+    panic_with_error, symbol_short, Bytes, BytesN, Env, Map, Symbol, Vec,
 };
 
 const INSTANCE_TTL_THRESHOLD: u32 = 518_400;
 const INSTANCE_TTL_BUMP: u32 = 1_036_800;
-const MAX_SIGNERS: u32 = 16;
+
+/// Where the keys are. The website reads this to check who can sign for a wallet.
+const SIGNERS: Symbol = symbol_short!("signers");
 
 const BASE64URL_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -24,18 +26,8 @@ pub enum AccountError {
     ChallengeMismatch = 4,
     ClientDataTooLarge = 5,
     SignerNotFound = 6,
-    SignerAlreadyExists = 7,
-    CannotRemoveLastSigner = 8,
     WrongSignerKind = 9,
     EmptySignerId = 10,
-    TooManySigners = 11,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum DataKey {
-    Signers,
-    PrimaryCredentialId,
 }
 
 #[contracttype]
@@ -43,16 +35,8 @@ pub enum DataKey {
 pub enum SignerKey {
     /// Uncompressed 65-byte secp256r1 WebAuthn public key (0x04 || x || y).
     WebAuthn(BytesN<65>),
-    /// 32-byte Ed25519 public key (used for printable Emergency Recovery Cards).
+    /// 32-byte Ed25519 public key (from the owner's 12 words).
     Ed25519(BytesN<32>),
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SignerRecord {
-    pub signer_id: Bytes,
-    pub key: SignerKey,
-    pub label: String,
 }
 
 #[contracttype]
@@ -71,7 +55,7 @@ pub struct WebAuthnSigData {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Ed25519SigData {
-    /// Signer ID identifying which registered Ed25519 recovery key signed.
+    /// The name of the key that signed.
     pub signer_id: Bytes,
     /// 64-byte Ed25519 signature over the 32-byte Soroban signature_payload.
     pub signature: BytesN<64>,
@@ -82,13 +66,6 @@ pub struct Ed25519SigData {
 pub enum AccountSignature {
     Ed25519(Ed25519SigData),
     WebAuthn(WebAuthnSigData),
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PasskeyAccountInfo {
-    pub public_key: BytesN<65>,
-    pub credential_id: Bytes,
 }
 
 /// Encode a 32-byte Soroban signature payload into 43 unpadded base64url ASCII bytes.
@@ -137,10 +114,10 @@ fn bytes_contains(haystack: &[u8], needle: &[u8]) -> bool {
     false
 }
 
-fn load_signers(env: &Env) -> Map<Bytes, SignerRecord> {
+fn load_signers(env: &Env) -> Map<Bytes, SignerKey> {
     env.storage()
         .instance()
-        .get(&DataKey::Signers)
+        .get(&SIGNERS)
         .unwrap_or_else(|| Map::new(env))
 }
 
@@ -154,148 +131,29 @@ fn keep_alive(env: &Env) {
     );
 }
 
-fn insert_signer(env: &Env, signers: &mut Map<Bytes, SignerRecord>, record: SignerRecord) {
-    if record.signer_id.is_empty() {
-        panic_with_error!(env, AccountError::EmptySignerId);
-    }
-    if let SignerKey::WebAuthn(ref public_key) = record.key {
-        if public_key.get(0) != Some(0x04) {
-            panic_with_error!(env, AccountError::InvalidPublicKey);
-        }
-    }
-    if signers.contains_key(record.signer_id.clone()) {
-        panic_with_error!(env, AccountError::SignerAlreadyExists);
-    }
-    if signers.len() >= MAX_SIGNERS {
-        panic_with_error!(env, AccountError::TooManySigners);
-    }
-    signers.set(record.signer_id.clone(), record);
-}
-
 #[contract]
 pub struct PasskeyAccount;
 
 #[contractimpl]
 impl PasskeyAccount {
-    /// Open the wallet with everyone who may sign for it: a passkey, a recovery key, or both.
-    pub fn __constructor(env: Env, signers: Vec<SignerRecord>) {
+    /// Open the wallet with everyone who may sign for it, under the names they sign with. This
+    /// can't be changed later, so whoever checked the keys once doesn't have to look again.
+    pub fn __constructor(env: Env, signers: Map<Bytes, SignerKey>) {
         if signers.is_empty() {
             panic_with_error!(&env, AccountError::SignerNotFound);
         }
-        let mut saved = Map::new(&env);
-        let mut primary: Option<Bytes> = None;
-        for record in signers.iter() {
-            if primary.is_none() && matches!(record.key, SignerKey::WebAuthn(_)) {
-                primary = Some(record.signer_id.clone());
+        for (id, key) in signers.iter() {
+            if id.is_empty() {
+                panic_with_error!(&env, AccountError::EmptySignerId);
             }
-            insert_signer(&env, &mut saved, record);
-        }
-
-        let storage = env.storage().instance();
-        storage.set(&DataKey::Signers, &saved);
-        if let Some(id) = primary {
-            storage.set(&DataKey::PrimaryCredentialId, &id);
-        }
-        keep_alive(&env);
-    }
-
-    /// Add a new WebAuthn passkey (e.g. phone, YubiKey) or Ed25519 Emergency Recovery Key.
-    /// Must be authorized by an existing registered signer on this smart account.
-    pub fn add_signer(env: Env, signer_id: Bytes, key: SignerKey, label: String) {
-        env.current_contract_address().require_auth();
-
-        let mut signers = load_signers(&env);
-        let record = SignerRecord {
-            signer_id,
-            key,
-            label,
-        };
-        insert_signer(&env, &mut signers, record);
-
-        let storage = env.storage().instance();
-        storage.set(&DataKey::Signers, &signers);
-        keep_alive(&env);
-    }
-
-    /// Revoke a lost or compromised device passkey / recovery key.
-    /// Refuses to remove the last remaining signer to prevent permanent lockout.
-    pub fn remove_signer(env: Env, signer_id: Bytes) {
-        env.current_contract_address().require_auth();
-
-        let mut signers = load_signers(&env);
-        if !signers.contains_key(signer_id.clone()) {
-            panic_with_error!(&env, AccountError::SignerNotFound);
-        }
-        if signers.len() <= 1 {
-            panic_with_error!(&env, AccountError::CannotRemoveLastSigner);
-        }
-
-        signers.remove(signer_id.clone());
-
-        let storage = env.storage().instance();
-        storage.set(&DataKey::Signers, &signers);
-
-        // If the primary credential was removed, promote the first remaining WebAuthn signer
-        let primary: Option<Bytes> = storage.get(&DataKey::PrimaryCredentialId);
-        if primary.as_ref() == Some(&signer_id) {
-            let mut next_primary: Option<Bytes> = None;
-            for (id, rec) in signers.iter() {
-                if matches!(rec.key, SignerKey::WebAuthn(_)) {
-                    next_primary = Some(id);
-                    break;
-                }
-            }
-            if let Some(id) = next_primary {
-                storage.set(&DataKey::PrimaryCredentialId, &id);
-            } else {
-                storage.remove(&DataKey::PrimaryCredentialId);
-            }
-        }
-
-        keep_alive(&env);
-    }
-
-    /// Return all registered signers (devices + recovery keys) on this smart account.
-    pub fn list_signers(env: Env) -> Vec<SignerRecord> {
-        let signers = load_signers(&env);
-        let mut out = Vec::new(&env);
-        for (_, record) in signers.iter() {
-            out.push_back(record);
-        }
-        out
-    }
-
-    /// Return total number of registered signers.
-    pub fn signer_count(env: Env) -> u32 {
-        load_signers(&env).len()
-    }
-
-    /// Backwards-compatible accessor returning the primary WebAuthn passkey.
-    pub fn get_info(env: Env) -> PasskeyAccountInfo {
-        let storage = env.storage().instance();
-        let signers = load_signers(&env);
-
-        if let Some(primary_id) = storage.get::<DataKey, Bytes>(&DataKey::PrimaryCredentialId) {
-            if let Some(rec) = signers.get(primary_id) {
-                if let SignerKey::WebAuthn(public_key) = rec.key {
-                    return PasskeyAccountInfo {
-                        public_key,
-                        credential_id: rec.signer_id,
-                    };
+            if let SignerKey::WebAuthn(public_key) = key {
+                if public_key.get(0) != Some(0x04) {
+                    panic_with_error!(&env, AccountError::InvalidPublicKey);
                 }
             }
         }
-
-        for (_, rec) in signers.iter() {
-            if let SignerKey::WebAuthn(public_key) = rec.key {
-                return PasskeyAccountInfo {
-                    public_key,
-                    credential_id: rec.signer_id,
-                };
-            }
-        }
-
-        panic_with_error!(&env, AccountError::SignerNotFound);
+        env.storage().instance().set(&SIGNERS, &signers);
+        keep_alive(&env);
     }
 }
 
@@ -315,10 +173,10 @@ impl CustomAccountInterface for PasskeyAccount {
         match signature {
             AccountSignature::WebAuthn(sig) => {
                 // 1. O(1) lookup of the signing passkey by credential_id
-                let record = signers
+                let key = signers
                     .get(sig.credential_id)
                     .ok_or(AccountError::SignerNotFound)?;
-                let public_key = match record.key {
+                let public_key = match key {
                     SignerKey::WebAuthn(pk) => pk,
                     SignerKey::Ed25519(_) => return Err(AccountError::WrongSignerKind),
                 };
@@ -367,11 +225,11 @@ impl CustomAccountInterface for PasskeyAccount {
                     .secp256r1_verify(&public_key, &message_hash, &sig.signature);
             }
             AccountSignature::Ed25519(sig) => {
-                // 1. O(1) lookup of the Ed25519 emergency recovery signer
-                let record = signers
+                // 1. O(1) lookup of the Ed25519 key
+                let key = signers
                     .get(sig.signer_id)
                     .ok_or(AccountError::SignerNotFound)?;
-                let public_key = match record.key {
+                let public_key = match key {
                     SignerKey::Ed25519(pk) => pk,
                     SignerKey::WebAuthn(_) => return Err(AccountError::WrongSignerKind),
                 };

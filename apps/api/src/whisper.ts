@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { SECRET_LIMITS, usdcToAtomicUnits } from "@ink402/shared";
 import { WhisperContract } from "@ink402/whisper";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
-import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { Ink402Db } from "./db/client.js";
-import { userProfiles, whisperAsks, whisperSecrets } from "./db/schema.js";
+import { wallets, whisperAsks, whisperSecrets } from "./db/schema.js";
 import { xlmPriceUsd } from "./lib/xlm-price.js";
 import type { PushSender } from "./push.js";
 import type { Relayer } from "./relayer.js";
@@ -201,16 +201,11 @@ export class WhisperService {
 
   /** The server opens wallets while they are still empty, so their owners pay later. */
   private async owesOpening(wallet: string): Promise<boolean> {
-    const [profile] = await this.db
-      .select({ paid: userProfiles.openingPaid })
-      .from(userProfiles)
-      .where(
-        and(
-          eq(userProfiles.walletAddress, wallet),
-          or(isNotNull(userProfiles.credentialId), isNotNull(userProfiles.recoveryKey)),
-        ),
-      );
-    return profile?.paid === false;
+    const [opened] = await this.db
+      .select({ paid: wallets.openingPaid })
+      .from(wallets)
+      .where(eq(wallets.address, wallet));
+    return opened?.paid === false;
   }
 
   /** Send what someone signed, but only if their fee covers what the network takes for it. */
@@ -233,10 +228,7 @@ export class WhisperService {
     } catch (err) {
       throw explain(err, action);
     }
-    await this.db
-      .update(userProfiles)
-      .set({ openingPaid: true })
-      .where(eq(userProfiles.walletAddress, who));
+    await this.db.update(wallets).set({ openingPaid: true }).where(eq(wallets.address, who));
   }
 
   async list() {

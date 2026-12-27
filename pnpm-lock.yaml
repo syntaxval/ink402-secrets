@@ -36,9 +36,6 @@ importers:
       '@ink402/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@ink402/signers':
-        specifier: workspace:*
-        version: link:../../packages/signers
       '@ink402/whisper':
         specifier: workspace:*
         version: link:../../packages/whisper

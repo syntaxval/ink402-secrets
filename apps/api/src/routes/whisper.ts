@@ -70,12 +70,16 @@ export function createWhisperRouter(service: WhisperService, push: PushSender) {
   router.get("/push-key", async (c) => c.json({ publicKey: await push.publicKey() }));
 
   router.post("/pushes", async (c) => {
-    const { wallet, ...address } = await readFields(c, ["wallet", "endpoint", "p256dh", "auth"]);
+    const { wallet, signature, ...address } = await readFields(c, [
+      ...(["wallet", "endpoint", "p256dh", "auth", "signature"] as const),
+    ]);
     requireAddress(wallet);
     if (!isPushAddress(address)) {
       throw new WhisperRequestError("This browser's push service isn't supported");
     }
-    await push.save(wallet, address);
+    if (!(await push.save(wallet, address, signature))) {
+      throw new WhisperRequestError("Only the owner of a wallet can turn on its notifications");
+    }
     return c.json({ saved: true }, 201);
   });
 

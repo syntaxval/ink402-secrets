@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["**", "!contracts", "!docs/design"]
+    "includes": ["**", "!contracts"]
   },
   "formatter": {
     "enabled": true,
