@@ -5,6 +5,9 @@ import { createApp, type Services } from "./app.js";
 import type { Ink402Db } from "./db/client.js";
 import { PushSender } from "./push.js";
 
+const sendNotification = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("web-push", async (load) => ({ ...(await load<object>()), sendNotification }));
+
 const wallet = StrKey.encodeContract(Buffer.alloc(32, 7));
 const owner = Keypair.random();
 const words = Buffer.from(owner.rawPublicKey()).toString("hex");
@@ -97,10 +100,20 @@ describe("turning on notifications", () => {
   };
 
   async function startWithOwner() {
-    const insert = vi.fn(() => ({ values: () => ({ onConflictDoUpdate: async () => {} }) }));
-    const none = { from: () => none, where: () => none, orderBy: async () => [] };
+    let known: object[] = [];
+    const insert = vi.fn(() => ({
+      values: (row: object) => ({
+        onConflictDoUpdate: async () => {
+          known = [row];
+        },
+      }),
+    }));
+    const found = {
+      from: () => found,
+      where: () => Object.assign(Promise.resolve(known), { orderBy: async () => known }),
+    };
     const push = new PushSender(
-      { insert, select: () => none } as unknown as Ink402Db,
+      { insert, select: () => found } as unknown as Ink402Db,
       {
         // The key that belongs to `master`.
         noticeKeyOf: async (address: string) =>
@@ -135,6 +148,19 @@ describe("turning on notifications", () => {
     const signature = await signNotice(master, notice);
     expect((await save({ ...browser, signature })).status).toBe(201);
     expect(insert).toHaveBeenCalledOnce();
+  });
+
+  it("sends a test notification, but only the first time", async () => {
+    sendNotification.mockClear();
+    const { save } = await startWithOwner();
+    const signature = await signNotice(master, { ...browser, serverKey: "server" });
+    await save({ ...browser, signature });
+    await save({ ...browser, signature });
+    await vi.waitFor(() => expect(sendNotification).toHaveBeenCalled());
+    expect(sendNotification).toHaveBeenCalledOnce();
+    const { endpoint, p256dh, auth } = browser;
+    const address = { endpoint, keys: { p256dh, auth } };
+    expect(sendNotification).toHaveBeenCalledWith(address, '{"isTest":true}', expect.anything());
   });
 });
 

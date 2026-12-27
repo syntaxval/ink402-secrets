@@ -9,6 +9,7 @@ import {
 import { isLight } from "../../notes/designs.js";
 import { Director, NARROW } from "../../notes/director.js";
 import { clamp } from "../../notes/drawing.js";
+import { LiveInk } from "./LiveInk.js";
 
 /**
  * The full screen that shows one note in 3D. It's made once and then kept, because starting the
@@ -88,6 +89,8 @@ interface StageScreenProps {
   /** A short line under the buttons, such as a fee. */
   note?: string | undefined;
   error?: Error | null;
+  /** Something is on its way. The note drifts and the ink moves. */
+  isBusy?: boolean;
   /** Shown over the middle of the table. */
   middle?: ReactNode;
   onBack: () => void;
@@ -97,11 +100,17 @@ interface StageScreenProps {
 export function StageScreen(props: StageScreenProps) {
   const { director, color, title, children, actions, note, error, middle, onBack, onNoteClick } =
     props;
+  const { isBusy = false } = props;
   const bar = useRef<HTMLDivElement>(null);
   useMargins(director, bar);
   useLayoutEffect(() => {
     document.documentElement.style.setProperty("--table", color);
   }, [color]);
+  useEffect(() => {
+    if (!isBusy) return;
+    director?.float(true);
+    return () => director?.float(false);
+  }, [director, isBusy]);
   return (
     <main
       className={isLight(color) ? "stage-screen" : "stage-screen on-dark"}
@@ -129,6 +138,7 @@ export function StageScreen(props: StageScreenProps) {
       {middle}
       <div className="bar" ref={bar}>
         <div aria-live="polite">
+          {isBusy && <LiveInk />}
           <h1>{title}</h1>
           {children && <p>{children}</p>}
           {error && <p role="alert">{error.message}</p>}

@@ -1,4 +1,5 @@
 import { createPasskey } from "@ink402/signers";
+import type { Fees } from "@ink402/whisper";
 
 /** Ask this device for a new passkey. */
 export async function createWalletPasskey() {
@@ -17,6 +18,9 @@ export async function createWalletPasskey() {
 export async function fetchBalance(address: string): Promise<string> {
   return (await get<{ balanceUsdc: string }>(`/api/wallets/${address}/balance`)).balanceUsdc;
 }
+
+/** What someone without a wallet will pay. It includes opening one. */
+export const fetchFeesForNewWallet = () => get<Fees>("/api/whisper/fees/new");
 
 async function get<T>(path: string): Promise<T> {
   const response = await fetch(path);

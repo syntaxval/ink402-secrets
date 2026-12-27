@@ -182,12 +182,12 @@ export class WhisperService {
     return (await this.store.getSystemAccount(WHISPER_CONTRACT_ROLE))?.publicKey ?? null;
   }
 
-  /** What this wallet has to pay, in units of 0.0000001 USDC. */
-  async fees(wallet: string) {
+  /** What this wallet has to pay, in units of 0.0000001 USDC. Null is someone without a wallet. */
+  async fees(wallet: string | null) {
     const [treasury, xlmPrice, owesOpening] = await Promise.all([
       this.store.getSystemAccount("treasury"),
       xlmPriceUsd(),
-      this.owesOpening(wallet),
+      wallet === null || this.owesOpening(wallet),
     ]);
     if (!treasury) throw new WhisperRequestError("The server has no wallet for its fees yet");
     const opening = owesOpening ? feeFor(NETWORK_COST.opening, xlmPrice) : 0n;

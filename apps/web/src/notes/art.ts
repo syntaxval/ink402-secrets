@@ -120,11 +120,29 @@ function inkDrops(seed: number): Drop[] {
   return drops;
 }
 
+/** Where a drop of ink ends. */
+export const INK_EDGE = 0.485;
+
 /**
  * A person's ink mark, white on transparent. The paper was folded twice, so it mirrors both ways.
  * Marks that mirror only once look like insects and people.
  */
 export function inkMark(seed: number, size = 640): HTMLCanvasElement {
+  const noise = noise2(seed + 99);
+  const amounts = inkAmounts(seed, size);
+  return pixels(size, size, (px, py) => {
+    const amount = amounts[py * size + px] as number;
+    const edge = smooth(INK_EDGE, INK_EDGE + 0.04, amount);
+    if (!edge) return null;
+    // Ink dries darker at the edge.
+    const pooled = 0.15 * (1 - smooth(0.52, 0.74, amount));
+    const wash = 0.12 * layered(noise, (px / size) * 7 + 20, (py / size) * 7, 3);
+    return [255, 255, 255, 255 * edge * clamp(0.85 + pooled + wash, 0.6, 1)];
+  });
+}
+
+/** How much ink there is in each pixel. The paper stays clean below `INK_EDGE`. */
+export function inkAmounts(seed: number, size: number): Float32Array {
   const noise = noise2(seed + 99);
   const half = size / 2;
   // How much ink there is in one quarter.
@@ -156,7 +174,9 @@ export function inkMark(seed: number, size = 640): HTMLCanvasElement {
     const bottom = lerp(ink[i + half] as number, ink[i + half + 1] as number, cx % 1);
     return lerp(top, bottom, cy % 1);
   };
-  return pixels(size, size, (px, py) => {
+  return Float32Array.from({ length: size * size }, (_, i) => {
+    const px = i % size;
+    const py = Math.floor(i / size);
     const x = Math.abs(px - half + 0.5);
     const y = Math.abs(py - half + 0.5);
     const mx = (x / size) * 9;
@@ -164,16 +184,10 @@ export function inkMark(seed: number, size = 640): HTMLCanvasElement {
     // Fine differences between the quarters, because no fold is perfect.
     const rx = (px / size) * 42;
     const ry = (py / size) * 42;
-    const amount = inkAt(
+    return inkAt(
       x + (noise(mx, my) * 0.013 + noise(rx, ry) * 0.0022) * size,
       y + (noise(mx + 50, my) * 0.013 + noise(rx, ry + 90) * 0.0022) * size,
     );
-    const edge = smooth(0.485, 0.525, amount);
-    if (!edge) return null;
-    // Ink dries darker at the edge.
-    const pooled = 0.15 * (1 - smooth(0.52, 0.74, amount));
-    const wash = 0.12 * layered(noise, rx / 6 + 20, ry / 6, 3);
-    return [255, 255, 255, 255 * edge * clamp(0.85 + pooled + wash, 0.6, 1)];
   });
 }
 

@@ -55,7 +55,7 @@ A note holds 650 characters. The server accepts longer texts from other programs
 
 ## Selling while the page is closed
 
-The owner of a secret can allow notifications on the page. From then on:
+The owner of a secret can allow notifications on the page. The server sends a test notification at once, and the page says when it has arrived. From then on:
 
 1. Someone pays. The server sees it, because it sent the payment to Stellar.
 2. The server sends a push to the author and to the 20 newest buyers who know the secret, at most 20 browsers. Nobody polls.
@@ -76,7 +76,7 @@ What others learn from it:
 
 Limits:
 
-- Safari on a Mac gets pushes even when it isn't running, according to Apple. Chrome and Brave on a computer usually have to be running. Brave has a setting for push messages that may be off.
+- Safari on a Mac gets pushes even when it isn't running, according to Apple. Chrome and Brave on a computer usually have to be running. Brave refuses pushes until its owner turns on "Use Google services for push messaging" in `brave://settings/privacy`. The page says so when it happens.
 - On an iPhone it only works after adding the site to the Home Screen. Private windows can't receive pushes.
 - Only the 5 newest browsers of a wallet count. The server adds a browser only with a signature that the wallet's owner alone can make, so nobody else can push out theirs. The browser signs without asking, with a key that can't move money.
 

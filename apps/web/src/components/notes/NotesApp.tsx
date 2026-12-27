@@ -10,9 +10,21 @@ import { NoteGrid } from "./NoteGrid.js";
 import { NoteScreen } from "./NoteScreen.js";
 import "./notes.css";
 import { useStage } from "./stage.js";
+import { useFees } from "./use-fees.js";
 import { WalletDialog } from "./WalletDialog.js";
 import { EMPTY_DRAFT, WriteScreen } from "./WriteScreen.js";
 import { usd } from "./words.js";
+
+interface Agreed {
+  /** Where they agreed to it. It doesn't go on if they left. */
+  route: string;
+  fee: string;
+}
+interface Need {
+  /** What they were about to do, such as "pay $0.29". */
+  purpose: string | null;
+  agreed: Agreed | null;
+}
 
 function subscribeToHash(listener: () => void) {
   window.addEventListener("hashchange", listener);
@@ -32,7 +44,9 @@ export default function NotesApp() {
   const queryClient = useQueryClient();
   const route = useRoute();
   const [wallet, setWallet] = useState(savedWallet);
-  const [needsWallet, setNeedsWallet] = useState(false);
+  // Why someone needs a wallet. What they agreed to pay goes on by itself once they have one.
+  const [need, setNeed] = useState<Need | null>(null);
+  const [agreed, setAgreed] = useState<Agreed | null>(null);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [hasSold, setHasSold] = useState(false);
   const [home, setHome] = useState<"#/" | "#/mine">("#/");
@@ -63,6 +77,8 @@ export default function NotesApp() {
     enabled: person !== null,
     refetchInterval: 20_000,
   });
+  // Ask early, so the fee is there when someone wants to buy or sell.
+  useFees(person);
   // Someone who brought their wallet back has no keys yet. Looking at a secret works its key out.
   useQueries({
     queries: (own.data ?? [])
@@ -85,17 +101,25 @@ export default function NotesApp() {
   useScrollMemory(route.name === "" ? "wall" : `${route.name}/${route.id}`);
   useEscape(isOnStage);
 
-  const needWallet = () => setNeedsWallet(true);
-  const dialog = needsWallet && (
+  const dialog = need && (
     <WalletDialog
-      onWallet={(opened) => {
-        setWallet(opened);
-        setNeedsWallet(false);
+      purpose={need.purpose}
+      onWallet={setWallet}
+      onGoOn={() => {
+        setAgreed(need.agreed);
+        setNeed(null);
       }}
-      onClose={() => setNeedsWallet(false)}
+      onClose={() => setNeed(null)}
     />
   );
-  const shared = { person, director: stage.director, onNeedWallet: needWallet };
+  const shared = {
+    person,
+    director: stage.director,
+    onNeedWallet: (purpose: string, fee: string) =>
+      setNeed({ purpose, agreed: { route: window.location.hash, fee } }),
+    agreedFee: agreed?.route === window.location.hash ? agreed.fee : null,
+    onWentOn: () => setAgreed(null),
+  };
 
   let screen = null;
   if (opened) {
@@ -166,7 +190,7 @@ export default function NotesApp() {
               person={person}
               secrets={own.data}
               error={own.error}
-              onNeedWallet={needWallet}
+              onNeedWallet={() => setNeed({ purpose: null, agreed: null })}
               onRemoved={() => {
                 setWallet(null);
                 queryClient.removeQueries({ queryKey: ["whisper"] });

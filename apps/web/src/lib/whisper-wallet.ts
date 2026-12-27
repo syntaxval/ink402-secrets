@@ -32,16 +32,26 @@ export async function removeWallet(wallet: WhisperWallet) {
   window.localStorage.removeItem(STORAGE_KEY);
 }
 
-export async function createWallet(phrase: string, withPasskey: boolean): Promise<WhisperWallet> {
+export type OpeningStep = "passkey" | "opening" | "checking";
+
+export async function createWallet(
+  phrase: string,
+  withPasskey: boolean,
+  onStep: (step: OpeningStep) => void,
+): Promise<WhisperWallet> {
+  const onCheck = () => onStep("checking");
   const { master, keypair } = await readWords(phrase);
   if (withPasskey) {
+    onStep("passkey");
     const { rpId, ...passkey } = await createWalletPasskey();
-    const address = await openWallet(keypair, master, passkey);
+    onStep("opening");
+    const address = await openWallet(keypair, master, passkey, "", onCheck);
     const { credentialId } = passkey;
     return save({ address, master, signer: { kind: "passkey", credentialId, rpId } });
   }
+  onStep("opening");
   return save({
-    address: await openWallet(keypair, master, null),
+    address: await openWallet(keypair, master, null, "", onCheck),
     master,
     signer: { kind: "words", secretKey: keypair.secret() },
   });

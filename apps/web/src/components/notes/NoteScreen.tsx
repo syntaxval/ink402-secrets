@@ -6,6 +6,7 @@ import type { Director } from "../../notes/director.js";
 import { loadHands } from "../../notes/sheet.js";
 import { InkMark } from "./InkMark.js";
 import { StageScreen, useClearedTable } from "./stage.js";
+import { useFees, useGoOn, type WalletNeed } from "./use-fees.js";
 import { howManyKnow, markSeedOf, place, usd } from "./words.js";
 
 /** How long a buyer's money waits for an answer, in ledgers of about 5 seconds. */
@@ -31,15 +32,14 @@ export function NoteScreen({
   director,
   hasNo3d,
   home,
-  onNeedWallet,
-}: {
+  ...need
+}: WalletNeed & {
   secret: ListedSecret;
   person: Person | null;
   director: Director | null;
   hasNo3d: boolean;
   /** The list this person came from. */
   home: "#/" | "#/mine";
-  onNeedWallet: () => void;
 }) {
   const queryClient = useQueryClient();
   const address = person?.wallet.address;
@@ -61,12 +61,7 @@ export function NoteScreen({
     enabled: state === "known",
     staleTime: Number.POSITIVE_INFINITY,
   });
-  const fees = useQuery({
-    queryKey: ["whisper", "fees", address],
-    queryFn: () => (person as Person).fees(),
-    enabled: person !== null && state === "new",
-    refetchInterval: 60_000,
-  });
+  const fees = useFees(person, state === "new");
   const buy = useMutation({
     mutationFn: async () => {
       if (!person || !fees.data) throw new Error("The fee isn't known yet");
@@ -82,6 +77,7 @@ export function NoteScreen({
       void queryClient.invalidateQueries({ queryKey: ["whisper", "balance"] });
     },
   });
+  useGoOn(need, person !== null && state === "new", fees.data, "ask", buy.mutate);
   if (state === "overdue" && !wasReturned) setWasReturned(true);
   const isWaiting = state === "waiting" || state === "overdue";
   if (isWaiting && !hasWaited) setHasWaited(true);
@@ -179,9 +175,20 @@ export function NoteScreen({
       </StageScreen>
     );
   }
+  if (buy.isPending) {
+    return (
+      <StageScreen {...shared} title={`Paying ${usd(secret.price)}`} isBusy>
+        Stellar is taking your payment and keeps it safe until you have the note. This takes about
+        ten seconds.
+      </StageScreen>
+    );
+  }
   const pay = () => {
     if (person) buy.mutate();
-    else onNeedWallet();
+    else if (fees.data) {
+      const total = BigInt(secret.price) + BigInt(fees.data.ask);
+      need.onNeedWallet(`pay ${usd(String(total))}`, fees.data.ask);
+    }
   };
   return (
     <StageScreen
@@ -191,13 +198,8 @@ export function NoteScreen({
       note={fees.data && `plus ${usd(fees.data.ask)} network fee${openingPart(fees.data.opening)}`}
       actions={
         state === "new" && (
-          <button
-            type="button"
-            className="main"
-            disabled={buy.isPending || (person !== null && !fees.data)}
-            onClick={pay}
-          >
-            {buy.isPending ? "Paying" : `Pay ${usd(secret.price)}`}
+          <button type="button" className="main" disabled={!fees.data} onClick={pay}>
+            Pay {usd(secret.price)}
           </button>
         )
       }
@@ -210,7 +212,6 @@ export function NoteScreen({
           <select
             aria-label="How long to wait for an answer"
             value={wait}
-            disabled={buy.isPending}
             onChange={(event) => setWait(Number(event.target.value))}
           >
             {WAITING_TIMES.map(({ label, ledgers }) => (

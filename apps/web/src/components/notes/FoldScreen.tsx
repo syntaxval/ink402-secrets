@@ -1,11 +1,12 @@
 import type { Person } from "@ink402/whisper";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { createDealer } from "../../notes/designs.js";
 import type { Director } from "../../notes/director.js";
 import { loadHands } from "../../notes/sheet.js";
 import { openingPart } from "./NoteScreen.js";
 import { StageScreen, useClearedTable } from "./stage.js";
+import { useFees, useGoOn, type WalletNeed } from "./use-fees.js";
 import { usePassOn } from "./use-pass-on.js";
 import { type Draft, priceInUnits } from "./WriteScreen.js";
 import { markSeedOf, usd } from "./words.js";
@@ -17,13 +18,12 @@ export function FoldScreen({
   draft,
   person,
   director,
-  onNeedWallet,
   onSold,
-}: {
+  ...need
+}: WalletNeed & {
   draft: Draft;
   person: Person | null;
   director: Director | null;
-  onNeedWallet: () => void;
   onSold: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -33,12 +33,7 @@ export function FoldScreen({
   const [price] = useState(() => priceInUnits(draft));
   const [dealt, setDealt] = useState(dealNext);
   const markSeed = address ? markSeedOf(address) : dealt.seed;
-  const fees = useQuery({
-    queryKey: ["whisper", "fees", address],
-    queryFn: () => (person as Person).fees(),
-    enabled: person !== null,
-    refetchInterval: 60_000,
-  });
+  const fees = useFees(person);
   const sell = useMutation({
     mutationFn: async () => {
       if (!person || !fees.data) throw new Error("The fee isn't known yet");
@@ -48,10 +43,17 @@ export function FoldScreen({
     },
     onError: () => void director?.turn(1),
     onSuccess: () => {
+      void director?.land();
       onSold();
       void queryClient.invalidateQueries({ queryKey: ["whisper"] });
     },
   });
+
+  useGoOn(need, person !== null, fees.data, "seal", sell.mutate);
+  const start = () => {
+    if (person) sell.mutate();
+    else if (fees.data) need.onNeedWallet(`seal it for ${usd(fees.data.seal)}`, fees.data.seal);
+  };
 
   useClearedTable(director);
   const shown = useRef<typeof dealt | null>(null);
@@ -80,6 +82,19 @@ export function FoldScreen({
       <Sold person={person} color={design.stage} director={director} onDone={goTo("#/mine")} />
     );
   }
+  if (sell.isPending) {
+    return (
+      <StageScreen
+        director={director}
+        color={design.stage}
+        title="Sealing your note"
+        isBusy
+        onBack={goTo("#/mine")}
+      >
+        Your browser locks it, and Stellar keeps the lock. This takes about ten seconds.
+      </StageScreen>
+    );
+  }
   return (
     <StageScreen
       director={director}
@@ -90,21 +105,11 @@ export function FoldScreen({
       onBack={goTo("#/write")}
       actions={
         <>
-          <button
-            type="button"
-            className="quiet"
-            disabled={sell.isPending}
-            onClick={() => setDealt(dealNext())}
-          >
+          <button type="button" className="quiet" onClick={() => setDealt(dealNext())}>
             Deal me another
           </button>
-          <button
-            type="button"
-            className="main"
-            disabled={sell.isPending || (person !== null && !fees.data)}
-            onClick={() => (person ? sell.mutate() : onNeedWallet())}
-          >
-            {sell.isPending ? "Sealing it" : "Fold and sell"}
+          <button type="button" className="main" disabled={!fees.data} onClick={start}>
+            Fold and sell
           </button>
         </>
       }
@@ -126,15 +131,21 @@ function Sold({
   director: Director | null;
   onDone: () => void;
 }) {
-  const passOn = usePassOn(person);
-  const canAsk = passOn.isPossible && passOn.isOn === false;
+  const { state, line, error, turnOn } = usePassOn(person);
+  const shared = { director, color, onBack: onDone };
+  if (state === "turning on" || state === "testing") {
+    return (
+      <StageScreen {...shared} title="Turning notifications on" isBusy>
+        {line}
+      </StageScreen>
+    );
+  }
+  const canAsk = state === "off";
   return (
     <StageScreen
-      director={director}
-      color={color}
-      title="It’s for sale"
-      error={passOn.error}
-      onBack={onDone}
+      {...shared}
+      title={state === "on" ? "It’s for sale, and notifications are on" : "It’s for sale"}
+      error={error}
       actions={
         <>
           {canAsk && (
@@ -142,24 +153,15 @@ function Sold({
               Later
             </button>
           )}
-          <button
-            type="button"
-            className="main"
-            disabled={passOn.isPending}
-            onClick={canAsk ? passOn.toggle : onDone}
-          >
-            {canAsk ? (passOn.isPending ? "One moment" : "Allow notifications") : "See my notes"}
+          <button type="button" className="main" onClick={canAsk ? turnOn : onDone}>
+            {canAsk ? (error ? "Try again" : "Allow notifications") : "See my notes"}
           </button>
         </>
       }
     >
-      {passOn.isOn
-        ? "When someone pays, this browser passes it on and tells you. You can close the page."
-        : `You are the only one who knows, so this browser has to pass it on to the first buyer. ${
-            canAsk
-              ? "Allow notifications and you can close the page."
-              : "Keep the page open for that."
-          }`}
+      {canAsk
+        ? "You are the only one who knows, so this browser has to pass it on to the first buyer. Allow notifications and you can close the page."
+        : line}
     </StageScreen>
   );
 }

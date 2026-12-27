@@ -5,6 +5,9 @@ const TABLE = "values";
 /** Both the page and the background worker answer buyers. This lock lets only one do it at a time. */
 export const ANSWER_LOCK = "ink402-whisper-answer";
 
+/** The worker tells the page this when the test notification arrives. */
+export const TEST_ARRIVED = "ink402-test-arrived";
+
 /** Who the background worker answers for. It has no key that can spend money. */
 export const BACKGROUND_WALLET = "ink402_whisper_background";
 export interface BackgroundWallet {

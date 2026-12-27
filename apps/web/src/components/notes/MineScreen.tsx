@@ -2,6 +2,7 @@ import type { OwnSecret, Person } from "@ink402/whisper";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { removeWallet, type WhisperWallet } from "../../lib/whisper-wallet.js";
+import { LiveInk } from "./LiveInk.js";
 import { NoteGrid } from "./NoteGrid.js";
 import { usePassOn } from "./use-pass-on.js";
 import { place, usd } from "./words.js";
@@ -52,32 +53,29 @@ function describe({ status, buyers, number, price }: OwnSecret) {
 }
 
 function PassOn({ person }: { person: Person }) {
-  const { isPossible, isOn, isPending, error, toggle } = usePassOn(person);
-  if (!isPossible) {
-    return (
-      <p>
-        Keep this page open to pass your notes on. This browser can’t do it while the page is
-        closed.
-      </p>
-    );
-  }
+  const { state, line, error, turnOn, turnOff } = usePassOn(person);
+  const isTurningOn = state === "turning on" || state === "testing";
+  if (state === "checking") return null;
   return (
-    <>
-      <p>
-        {isOn
-          ? "You can close this page. This browser passes your notes on and tells you."
-          : "This page has to be open to pass your notes on, unless you allow notifications."}
-      </p>
-      <button
-        type="button"
-        className={isOn ? "link" : "pill"}
-        disabled={isPending}
-        onClick={toggle}
-      >
-        {isOn ? "Stop doing this while the page is closed" : "Allow notifications"}
-      </button>
-      {error && <p role="alert">{error.message}</p>}
-    </>
+    <div className="pass-on" aria-live="polite">
+      {isTurningOn && <LiveInk />}
+      <div>
+        {isTurningOn && <h2>Turning notifications on</h2>}
+        {state === "on" && <h2>Notifications are on</h2>}
+        <p>{line}</p>
+        {state === "off" && (
+          <button type="button" className="pill" onClick={turnOn}>
+            {error ? "Try again" : "Allow notifications"}
+          </button>
+        )}
+        {state === "on" && (
+          <button type="button" className="link" onClick={turnOff}>
+            Turn them off
+          </button>
+        )}
+        {error && <p role="alert">{error.message}</p>}
+      </div>
+    </div>
   );
 }
 

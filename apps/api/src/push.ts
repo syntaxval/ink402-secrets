@@ -10,6 +10,7 @@ const PUSH_KEY_ROLE = "push";
 const BROWSERS_PER_WALLET = 5;
 const BROWSERS_PER_SALE = 20;
 const SECONDS_TO_SEND = 10;
+const SECONDS_TO_TEST = 60;
 
 /** Push services write to this address if something is wrong. Set your own before going public. */
 const CONTACT = process.env.INK402_PUSH_CONTACT ?? "https://example.com";
@@ -60,6 +61,10 @@ export class PushSender {
     const noticeKey = await this.store.noticeKeyOf(wallet);
     const notice = { wallet, serverKey: await this.publicKey(), ...address };
     if (!noticeKey || !isNoticeSignedBy(noticeKey, notice, signature)) return false;
+    const [known] = await this.db
+      .select({ wallet: whisperPushes.wallet })
+      .from(whisperPushes)
+      .where(eq(whisperPushes.endpoint, address.endpoint));
     const values = { wallet, ...address, createdAt: new Date() };
     await this.db
       .insert(whisperPushes)
@@ -72,6 +77,8 @@ export class PushSender {
       .orderBy(desc(whisperPushes.createdAt));
     const extra = saved.slice(BROWSERS_PER_WALLET).map((row) => row.endpoint);
     if (extra.length > 0) await this.forget(extra);
+    // A new browser gets a test message, so that its owner sees that it works.
+    if (!known) void this.send(address, { isTest: true }, SECONDS_TO_TEST);
     return true;
   }
 
@@ -87,25 +94,29 @@ export class PushSender {
       .where(inArray(whisperPushes.wallet, wallets))
       .orderBy(desc(whisperPushes.createdAt))
       .limit(BROWSERS_PER_SALE);
-    if (addresses.length === 0) return;
-    const keys = await this.loadKeys();
-    await Promise.all(
-      addresses.map(async ({ endpoint, p256dh, auth }) => {
-        try {
-          await sendNotification({ endpoint, keys: { p256dh, auth } }, JSON.stringify(message), {
-            vapidDetails: { subject: CONTACT, ...keys },
-            TTL: seconds,
-            urgency: "high",
-            timeout: SECONDS_TO_SEND * 1000,
-          });
-        } catch (err) {
-          const status = err instanceof WebPushError ? err.statusCode : null;
-          // The person turned notifications off, or removed the browser.
-          if (status === 404 || status === 410) return this.forget([endpoint]);
-          console.error(`[ink402] ${new URL(endpoint).hostname} refused a push:`, status ?? err);
-        }
-      }),
-    );
+    await Promise.all(addresses.map((address) => this.send(address, message, seconds)));
+  }
+
+  /** Never fails, because nobody waits for it. */
+  private async send({ endpoint, p256dh, auth }: PushAddress, message: unknown, seconds: number) {
+    try {
+      await sendNotification({ endpoint, keys: { p256dh, auth } }, JSON.stringify(message), {
+        vapidDetails: { subject: CONTACT, ...(await this.loadKeys()) },
+        TTL: seconds,
+        urgency: "high",
+        timeout: SECONDS_TO_SEND * 1000,
+      });
+    } catch (err) {
+      const status = err instanceof WebPushError ? err.statusCode : null;
+      // The person turned notifications off, or removed the browser.
+      if (status === 404 || status === 410) {
+        await this.forget([endpoint]).catch((cause) =>
+          console.error("[ink402] Couldn't forget a browser:", cause),
+        );
+        return;
+      }
+      console.error(`[ink402] ${new URL(endpoint).hostname} refused a push:`, status ?? err);
+    }
   }
 
   private loadKeys() {

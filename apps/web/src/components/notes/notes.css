@@ -229,6 +229,26 @@
     opacity: 0.92;
   }
 
+  .pass-on {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .pass-on > div {
+    display: grid;
+    justify-items: start;
+    gap: 14px;
+  }
+  .pass-on h2 {
+    font-size: 24px;
+    line-height: 1.15;
+  }
+  .live-ink {
+    flex: none;
+    width: 120px;
+    height: 120px;
+  }
+
   /* One note over the whole screen */
   .stage {
     position: fixed;
@@ -296,6 +316,11 @@
     font-size: 34px;
     line-height: 1.1;
     overflow-wrap: anywhere;
+  }
+  .bar .live-ink {
+    width: 104px;
+    height: 104px;
+    margin: 0 0 6px -14px;
   }
   .bar p {
     max-width: 33em;
@@ -380,6 +405,10 @@
   }
   .knowers canvas {
     width: 100%;
+  }
+  .knowers figure:not([data-state]) canvas {
+    animation: notes-pulse 2.4s ease-in-out infinite;
+    animation-delay: inherit;
   }
   .knowers figcaption {
     margin-top: 4px;
@@ -517,6 +546,22 @@
     font-size: 19px;
     line-height: 1.5;
   }
+  dialog .inky {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    text-align: center;
+  }
+  dialog .live-ink {
+    width: min(300px, 80%);
+    height: auto;
+    aspect-ratio: 1;
+  }
+  dialog .inky p {
+    min-height: 2.9em;
+    text-wrap: balance;
+  }
   dialog .words {
     user-select: all;
   }
@@ -540,6 +585,12 @@
   from {
     opacity: 0;
     transform: translateY(10px);
+  }
+}
+
+@keyframes notes-pulse {
+  50% {
+    transform: scale(1.12);
   }
 }
 
@@ -595,6 +646,9 @@
     .bar p {
       font-size: 16px;
     }
+    .bar .live-ink {
+      margin: 0 auto 4px;
+    }
     .actions {
       text-align: center;
     }
@@ -638,6 +692,7 @@
   .notes * {
     animation-duration: 0.01s !important;
     animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
     transition: none !important;
   }
 }

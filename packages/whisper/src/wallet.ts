@@ -158,12 +158,16 @@ async function readWallet(server: rpc.Server, address: string): Promise<string> 
   }
 }
 
-/** Open a wallet that only these keys can sign for. Returns its address. */
+/**
+ * Open a wallet that only these keys can sign for. Returns its address. `onCheck` is called when
+ * the wallet is there and the check on Stellar starts.
+ */
 export async function openWallet(
   words: Keypair,
   master: string,
   passkey: Passkey | null,
   apiUrl = "",
+  onCheck?: () => void,
 ): Promise<string> {
   const keys = { words: bytesToHex(words.rawPublicKey()), passkey };
   const noticeKey = bytesToHex((await noticeKeypair(master)).rawPublicKey());
@@ -175,6 +179,7 @@ export async function openWallet(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...keys, noticeKey, signature }),
   });
+  onCheck?.();
   await checkWallet(address, keys);
   return address;
 }

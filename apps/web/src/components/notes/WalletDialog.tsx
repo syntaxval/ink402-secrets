@@ -1,20 +1,56 @@
 import { useMutation } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { generateRecoveryPhrase } from "../../lib/recovery-phrase.js";
-import { createWallet, restoreWallet, type WhisperWallet } from "../../lib/whisper-wallet.js";
+import {
+  createWallet,
+  type OpeningStep,
+  restoreWallet,
+  type WhisperWallet,
+} from "../../lib/whisper-wallet.js";
+import { LiveInk } from "./LiveInk.js";
+import { markSeedOf } from "./words.js";
+
+/** Long enough to see your own ink mark, before what you wanted to do goes on. */
+const SHOW_MARK_MS = 2_600;
+
+const STEPS: Record<OpeningStep, string> = {
+  passkey: "Your device is making a key. Confirm it there.",
+  opening: "Stellar is opening it. This takes about 15 seconds.",
+  checking: "Almost there. Checking on Stellar that only you can use it.",
+};
 
 /** Opens a wallet the first time someone pays or sells, or brings one back. */
 export function WalletDialog({
+  purpose,
   onWallet,
+  onGoOn,
   onClose,
 }: {
+  /** What happens right after a new wallet opens, such as "pay $0.29". */
+  purpose: string | null;
   onWallet: (wallet: WhisperWallet) => void;
+  onGoOn: () => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
+  const [opened, setOpened] = useState<WhisperWallet | null>(null);
   useEffect(() => dialog.current?.showModal(), []);
+  const goOn = useRef(onGoOn);
+  goOn.current = onGoOn;
+  useEffect(() => {
+    if (!opened || purpose === null) return;
+    const timer = setTimeout(() => goOn.current(), SHOW_MARK_MS);
+    return () => clearTimeout(timer);
+  }, [opened, purpose]);
+
+  const close = () => dialog.current?.close();
+  const finish = (wallet: WhisperWallet) => {
+    onWallet(wallet);
+    if (isRestoring) close();
+    else setOpened(wallet);
+  };
   return (
     <dialog
       ref={dialog}
@@ -26,18 +62,26 @@ export function WalletDialog({
       onClose={onClose}
     >
       {isRestoring ? (
-        <Restore onWallet={onWallet} onBusy={setIsBusy} onBack={() => setIsRestoring(false)} />
+        <Restore onWallet={finish} onBusy={setIsBusy} onBack={() => setIsRestoring(false)} />
       ) : (
-        <Create onWallet={onWallet} onBusy={setIsBusy} onRestore={() => setIsRestoring(true)} />
+        <Create
+          purpose={purpose}
+          opened={opened}
+          onWallet={finish}
+          onBusy={setIsBusy}
+          onRestore={() => setIsRestoring(true)}
+        />
       )}
-      <button
-        type="button"
-        className="link"
-        disabled={isBusy}
-        onClick={() => dialog.current?.close()}
-      >
-        Not now
-      </button>
+      {!isBusy && !(opened && purpose === null) && (
+        <button type="button" className="link" onClick={close}>
+          Not now
+        </button>
+      )}
+      {opened && purpose === null && (
+        <button type="button" className="pill" onClick={close}>
+          Done
+        </button>
+      )}
     </dialog>
   );
 }
@@ -47,17 +91,37 @@ interface StepProps {
   onBusy: (isBusy: boolean) => void;
 }
 
-function Create({ onWallet, onBusy, onRestore }: StepProps & { onRestore: () => void }) {
+function Create({
+  purpose,
+  opened,
+  onWallet,
+  onBusy,
+  onRestore,
+}: StepProps & {
+  purpose: string | null;
+  opened: WhisperWallet | null;
+  onRestore: () => void;
+}) {
   const [phrase] = useState(generateRecoveryPhrase);
   const [isSaved, setIsSaved] = useState(false);
   const [withPasskey, setWithPasskey] = useState(false);
+  const [step, setStep] = useState<OpeningStep>("opening");
   const copy = useMutation({ mutationFn: () => navigator.clipboard.writeText(phrase) });
   const create = useMutation({
-    mutationFn: () => createWallet(phrase, withPasskey),
+    mutationFn: () => createWallet(phrase, withPasskey, setStep),
     onMutate: () => onBusy(true),
     onSettled: () => onBusy(false),
     onSuccess: onWallet,
   });
+  if (opened) {
+    return (
+      <Inky title="Your wallet is open" seed={markSeedOf(opened.address)}>
+        This ink mark is yours. People see it when you pass a note on.
+        {purpose && ` Next, you ${purpose}.`}
+      </Inky>
+    );
+  }
+  if (create.isPending) return <Inky title="Opening your wallet">{STEPS[step]}</Inky>;
   return (
     <>
       <h2 id="wallet-title">Your wallet is these 12 words</h2>
@@ -76,7 +140,6 @@ function Create({ onWallet, onBusy, onRestore }: StepProps & { onRestore: () => 
         <input
           type="checkbox"
           checked={isSaved}
-          disabled={create.isPending}
           onChange={(event) => setIsSaved(event.target.checked)}
         />
         I saved them
@@ -85,21 +148,15 @@ function Create({ onWallet, onBusy, onRestore }: StepProps & { onRestore: () => 
         <input
           type="checkbox"
           checked={withPasskey}
-          disabled={create.isPending}
           onChange={(event) => setWithPasskey(event.target.checked)}
         />
         Also ask for Touch ID or my PIN before each payment
       </label>
-      <button
-        type="button"
-        className="pill"
-        disabled={!isSaved || create.isPending}
-        onClick={() => create.mutate()}
-      >
-        {create.isPending ? "Opening your wallet" : "Open my wallet"}
+      <button type="button" className="pill" disabled={!isSaved} onClick={() => create.mutate()}>
+        {purpose ? `Open my wallet and ${purpose}` : "Open my wallet"}
       </button>
       {create.error && <p role="alert">{create.error.message}</p>}
-      <button type="button" className="link" disabled={create.isPending} onClick={onRestore}>
+      <button type="button" className="link" onClick={onRestore}>
         I already have 12 words
       </button>
     </>
@@ -118,6 +175,11 @@ function Restore({ onWallet, onBusy, onBack }: StepProps & { onBack: () => void 
     event.preventDefault();
     restore.mutate();
   };
+  if (restore.isPending) {
+    return (
+      <Inky title="Looking for your wallet">Checking on Stellar that your words can use it.</Inky>
+    );
+  }
   return (
     <form onSubmit={submit}>
       <h2 id="wallet-title">Bring back your wallet</h2>
@@ -134,13 +196,23 @@ function Restore({ onWallet, onBusy, onBack }: StepProps & { onBack: () => void 
         value={phrase}
         onChange={(event) => setPhrase(event.target.value)}
       />
-      <button type="submit" className="pill" disabled={restore.isPending}>
-        {restore.isPending ? "Looking for your wallet" : "Bring it back"}
+      <button type="submit" className="pill">
+        Bring it back
       </button>
       {restore.error && <p role="alert">{restore.error.message}</p>}
-      <button type="button" className="link" disabled={restore.isPending} onClick={onBack}>
+      <button type="button" className="link" onClick={onBack}>
         Open a new wallet instead
       </button>
     </form>
+  );
+}
+
+function Inky({ title, seed, children }: { title: string; seed?: number; children: ReactNode }) {
+  return (
+    <div className="inky" aria-live="polite">
+      <LiveInk {...(seed === undefined ? {} : { seed })} />
+      <h2 id="wallet-title">{title}</h2>
+      <p>{children}</p>
+    </div>
   );
 }

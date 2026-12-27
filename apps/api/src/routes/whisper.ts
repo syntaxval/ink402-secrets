@@ -60,6 +60,8 @@ export function createWhisperRouter(service: WhisperService, push: PushSender) {
 
   router.get("/waiting", async (c) => c.json({ waiting: await service.waiting() }));
 
+  router.get("/fees/new", async (c) => c.json(await service.fees(null)));
+
   router.get("/fees/:wallet", async (c) => {
     const wallet = c.req.param("wallet");
     requireAddress(wallet);

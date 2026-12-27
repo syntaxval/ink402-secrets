@@ -18,6 +18,9 @@ export class Director {
   /** What the camera frames while two notes change places. */
   private framed: [number, number] | null = null;
   private readonly pointer = { x: 0, y: 0, toX: 0, toY: 0 };
+  /** How far the note drifts, from 0 to 1. */
+  private drift = 0;
+  private isDrifting = false;
   private readonly isCalm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -25,7 +28,7 @@ export class Director {
     const loop = (now: number) => {
       this.frame = requestAnimationFrame(loop);
       this.movement?.step(now);
-      this.followPointer();
+      this.moveTable(now);
       if (!this.isDirty || !this.note) return;
       this.table.render(this.framed ?? this.note.size);
       this.table.canvas.style.visibility = "visible";
@@ -60,6 +63,11 @@ export class Director {
     if (this.isCalm) return;
     this.pointer.toX = x;
     this.pointer.toY = y;
+  }
+
+  /** Let the note drift like something on water, while the person waits. */
+  float(isDrifting: boolean) {
+    this.isDrifting = isDrifting && !this.isCalm;
   }
 
   get isOpen() {
@@ -115,6 +123,17 @@ export class Director {
       if (t < 1) return;
       this.framed = null;
       if (old) this.remove(old);
+    });
+  }
+
+  /** The note jumps up and lands, because something is done. */
+  async land() {
+    const { note } = this;
+    if (!note) return;
+    await this.move(700, (t) => {
+      const height = Math.sin(Math.PI * Math.min(1, t * 1.25));
+      note.group.scale.setScalar(1 + 0.09 * height);
+      note.group.rotation.z = restingTilt(note, note.open) + 0.05 * height;
     });
   }
 
@@ -204,15 +223,24 @@ export class Director {
     });
   }
 
-  private followPointer() {
+  private moveTable(now: number) {
     const { pointer, table } = this;
     const dx = pointer.toX - pointer.x;
     const dy = pointer.toY - pointer.y;
-    if (Math.abs(dx) + Math.abs(dy) < 0.0015) return;
+    this.drift = lerp(this.drift, this.isDrifting ? 1 : 0, 0.04);
+    if (!this.isDrifting && this.drift < 0.002) this.drift = 0;
+    const isStill = Math.abs(dx) + Math.abs(dy) < 0.0015;
+    if (isStill && this.drift === 0 && table.root.rotation.z === 0) return;
     pointer.x += dx * 0.07;
     pointer.y += dy * 0.07;
-    table.root.rotation.set(pointer.y * 0.09, pointer.x * 0.11, 0);
-    table.root.position.z = 0.075 * (Math.abs(pointer.x) + Math.abs(pointer.y));
+    const time = now / 1000;
+    table.root.rotation.set(
+      pointer.y * 0.09 + 0.11 * this.drift * Math.sin(time * 1.3),
+      pointer.x * 0.11 + 0.15 * this.drift * Math.sin(time * 0.9),
+      0.035 * this.drift * Math.sin(time * 1.1),
+    );
+    table.root.position.y = 0.025 * this.drift * Math.sin(time * 1.7);
+    table.root.position.z = 0.075 * (Math.abs(pointer.x) + Math.abs(pointer.y)) + 0.07 * this.drift;
     this.isDirty = true;
   }
 }
