@@ -11,7 +11,7 @@ It runs on Stellar's test network with test money.
 ```text
 apps/
   web/              # The website: Vite, React and three.js
-  api/              # The server: Hono, Drizzle and PostgreSQL
+  api/              # The server: Hono, Drizzle and a Cloudflare Durable Object
 packages/
   shared/           # Prices and limits that the website and the server share
   signers/          # Passkeys and the signatures that a wallet accepts
@@ -25,20 +25,15 @@ docs/
 
 ## Set it up
 
-You need Node, pnpm, Docker, Rust and the [Stellar CLI](https://developers.stellar.org/docs/tools/cli).
+You need Node, pnpm, Rust and the [Stellar CLI](https://developers.stellar.org/docs/tools/cli).
 
 ```bash
-# 1. Start PostgreSQL and install the packages
-docker compose up -d
+# 1. Install the packages and build the contracts
 pnpm install
-
-# 2. Create the tables, the server's wallets and the contracts. You need this once.
-pnpm --filter @ink402/api exec drizzle-kit push
 (cd contracts && stellar contract build)
-pnpm --filter @ink402/api exec tsx src/scripts/create-treasury.ts
-pnpm --filter @ink402/api exec tsx src/scripts/upload-passkey-wasm.ts
-pnpm --filter @ink402/api exec tsx src/scripts/deploy-whisper.ts
-pnpm --filter @ink402/api exec tsx src/scripts/pay-code-rent.ts
+
+# 2. Make the server's wallets, keys and contract on the test network. You need this once.
+pnpm --filter @ink402/api set-up local
 
 # 3. Start the website and the server
 pnpm dev
@@ -46,6 +41,8 @@ pnpm dev
 
 - **Web UI:** http://localhost:5273
 - **API Server:** http://localhost:4120
+
+The keys are in `~/.ink402-secrets`, outside this folder. The local database is in `apps/api/.wrangler`.
 
 ## Scripts
 
@@ -55,27 +52,50 @@ pnpm dev
 - `pnpm lint` checks the style.
 - `pnpm build` builds everything.
 
-## Running a server for other people
+## Running it for other people
 
 Testnet only for now. Nobody outside the project has reviewed the contracts.
 
-| Variable             | Meaning                                                                                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WEBAUTHN_RP_ID`     | Your domain, for example `secrets.example`. Passkeys belong to it, so set it before anyone else uses the server. Changing it later makes existing passkeys useless. |
-| `INK402_XLM_USD`     | The price of 1 XLM in dollars, for working out network fees. Without it, the server reads the price from Stellar's exchange.                                        |
-| `INK402_TRUST_PROXY` | Set to `1` only if a proxy you control adds the last `X-Forwarded-For` entry. Request limits then count the real visitor instead of the proxy.                      |
+It runs on a free Cloudflare account. The website is a Pages project. The server is a Worker with one Durable Object, which holds the database. Visitors reach it only through the website, at `/api`.
 
-After pulling changes, run `pnpm --filter @ink402/api exec drizzle-kit push` to update the database.
+```bash
+# 1. Make the wallets, keys and contract. Use the address people will type.
+pnpm --filter @ink402/api set-up production https://your-project.pages.dev
+
+# 2. Upload the server, then its keys
+cd apps/api
+pnpm ship --secrets-file ~/.ink402-secrets/production.env
+
+# 3. Build and upload the website
+cd ../web
+pnpm build
+pnpm ship
+```
+
+`set-up production` writes the contract's address to `apps/web/.env.production`. It is part of the page and isn't a secret, so commit it. Without it, the page doesn't build.
+
+Things to know:
+
+- **Passkeys belong to the address.** If the site moves to another domain, existing passkeys stop working there. The 12 words still work.
+- **Stellar wipes its test network about four times a year.** All wallets, notes and money are gone then. Then delete the old server and its database with `wrangler delete` in `apps/api`, delete `production.env`, and run every step again.
+- **The free plan has daily limits.** It takes 100,000 requests a day from everyone together. An open page with a wallet makes about 700 an hour, so that is about 140 hours of open pages a day. After that the site stops until midnight UTC. It doesn't cost anything.
+- **Limits per visitor and hour:** 5 new wallets, 20 notes and 60 purchases. For everyone together it is 300, 500 and 1,000. They protect the wallet that pays the network fees.
+
+### Taking a note down
+
+This hides a note and stops its sale. People who already bought it keep it. The ID is in the note's address.
+
+```bash
+curl -X DELETE https://your-project.pages.dev/api/whisper/secrets/NOTE_ID -H "Authorization: Bearer $INK402_ADMIN_KEY"
+```
+
+The key is `INK402_ADMIN_KEY` in `~/.ink402-secrets/production.env`.
 
 ### The server's wallets
 
-`create-treasury.ts` creates two wallets.
+`set-up` creates two wallets.
 
-- The **relayer** pays the network fees, so users don't need XLM. The server needs its key to do that.
-- The **treasury** receives the network fees that authors and buyers pay. The server only needs its address.
+- The **relayer** pays the network fees, so users don't need XLM. The server needs its key to do that. Eight more accounts, worked out from the same key, take turns so that several people can pay at once.
+- The **treasury** receives the network fees that authors and buyers pay. The server only knows its address. Its key stays on your computer, in `production.treasury-key`. Never upload it.
 
-Their keys are locked before they go into the database. The lock key is in `INK402_LOCK_KEY` (64 hex characters) or, without that, in `~/.ink402-secrets/lock-key`, which the server creates. Back it up, and don't store it next to database backups. Without it, nobody can open the wallets again. `INK402_LOCK_KEY_FILE` changes where the file is.
-
-This protects the wallets if someone copies the database. It doesn't protect them from someone who controls the running server.
-
-To keep the treasury key off the server completely, set `INK402_TREASURY_ADDRESS` to a wallet of your own before you run `create-treasury.ts`.
+Back up `~/.ink402-secrets`. Without it, nobody can get at the treasury's money.

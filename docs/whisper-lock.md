@@ -29,11 +29,11 @@ So the money has to be locked before anyone answers. This has two costs. The con
 The teller's page also doesn't trust the server:
 
 - It checks on Stellar itself that the buyer has paid.
-- It checks that the buyer's two keys belong together.
+- It checks that the buyer's two keys belong together and are written the way Stellar expects. Otherwise one strange key could stop every teller.
 - It doesn't answer in the last 2 minutes, because the answer could arrive too late.
 - After each answer it checks that the answer is on Stellar. If it isn't, it answers nobody else.
 
-The buyer's page compares the price and the scrambled text with Stellar before it pays.
+The buyer's page compares the price and the scrambled text with Stellar before it pays. The address of the contract is part of the published page, and it pays into no other one.
 
 ## Who gets paid
 
@@ -80,7 +80,7 @@ Limits:
 - On an iPhone it only works after adding the site to the Home Screen. Private windows can't receive pushes.
 - Only the 5 newest browsers of a wallet count. The server adds a browser only with a signature that the wallet's owner alone can make, so nobody else can push out theirs. The browser signs without asking, with a key that can't move money.
 
-`INK402_PUSH_CONTACT` is the address that push services can write to if something is wrong. Set it to your own site before going public.
+`set-up` gives push services the address of the site, so they can get in touch if something is wrong.
 
 ## The 12 words
 
@@ -93,7 +93,7 @@ Two things come from the words:
 
 Someone who loses everything types the words into any browser. They get back the wallet, the secrets they wrote and the ones they bought, and their page passes secrets on again. The scrambled texts still come from the server, so those have to be there.
 
-The server opens the wallet and finds it again, so the page doesn't take its word for it. With the key from the 12 words, it signs which keys belong to the wallet, and the server keeps that signature. The page then reads the wallet from Stellar. It accepts it only if exactly those keys can sign, and if it runs the code that the page knows. That code has no way to add or change keys later. So a dishonest server can't name a wallet that it can also sign for.
+The server opens the wallet and finds it again, so the page doesn't take its word for it. With the key from the 12 words, it signs which keys belong to the wallet, and the server keeps that signature. The page then reads the wallet from Stellar. It accepts it only if exactly those keys can sign, and if it runs the code that the page knows. That code has no way to add or change keys later. It accepts a passkey only if the device checked who is using it, with a fingerprint, a face or a PIN. So a dishonest server can't name a wallet that it can also sign for.
 
 Someone can also delete their account. The page signs that with the key that signs which browsers may be woken. The server then deletes the wallet's keys, its browsers and every secret that nobody paid for. A secret that someone paid for stays for its buyers, but it is off the wall and can't be bought any more. The words then find no wallet. The wallet itself stays on Stellar, because nobody can remove it, and so does the record of each purchase. Money left in it can't be reached from the page. On the main network, the page has to help its owner move the money out first.
 
@@ -146,9 +146,9 @@ The server works out the fee from the current XLM price, adds 25% and rounds up 
 What the operator still pays:
 
 - Deploying the wallet code and this contract, once, and again when they change. That was about 5 XLM on testnet.
-- Rent for the contracts' code. That was 12 XLM for 60 days, so about 70 cents a month. `pay-code-rent.ts` pays it, and has to run once a month. If nobody pays, nobody can use their wallet, buy or sell until someone does. This part has to be shared, because Stellar would otherwise charge all of it to one person. The part of the fees that is left over covers it from about 50 seals and purchases a month on testnet.
+- Rent for the contracts' code. That was 12 XLM for 60 days, so about 70 cents a month. The server pays it by itself when less than 30 days are left. If the server is off for longer than that, nobody can use their wallet, buy or sell until someone pays. This part has to be shared, because Stellar would otherwise charge all of it to one person. The part of the fees that is left over covers it from about 50 seals and purchases a month on testnet.
 - Wallets that are opened and never used, about half a cent each. The server limits how many it opens.
-- The machine it runs on. The 25% may cover some of that.
+- The server. It fits in Cloudflare's free plan until about 140 hours of open pages a day.
 - Changing the collected USDC into XLM now and then.
 
 ## What it can't do
@@ -157,7 +157,7 @@ What the operator still pays:
 - **Buyers can still leak.** Anyone who paid can retype a secret.
 - **An author can seal nonsense.** The lock proves that the key fits, not that the secret is true or worth it.
 - **You still have to trust the website's code.** The server can't read secrets, but it sends the page that can. A dishonest server could send a changed page that copies the text. The code is public, so the answer is to publish a fingerprint of each release that anyone can compare. Someone who runs their own copy of the code doesn't have this problem.
-- **The operator can't check what is posted.** A buyer can report a secret by revealing its key. The server can then confirm that the reported text is the real one and hide the secret. Whether that is enough for a public launch is a question for a lawyer.
+- **The operator can't check what is posted.** A buyer can report a secret by revealing its key. The operator can then confirm that the reported text is the real one and hide the secret with one command. Whether that is enough for a public launch is a question for a lawyer.
 - **Losing the 12 words can lose everything.** If someone loses the words and also clears their browser, their secrets are gone. If they had no passkey, the money is gone too.
 - **The wall only shows the 100 newest secrets.** "Opened" shows everything a wallet wrote or bought, up to 500 of each. That list comes from the server, so a dishonest one could leave some out.
 - **Purchases stay public.** Stellar shows which wallet bought which secret, and who passed it on.
@@ -178,7 +178,6 @@ The contract is in `contracts/whisper`, the browser code in `packages/whisper` a
 
 Open questions:
 
-- A page has to know the right contract. It takes the address from the server when it seals or buys, and keeps it. A dishonest server could name a false contract. The address should be part of the published page.
 - Nothing marks a copy, so nobody can tell which buyer leaked a secret.
 - Someone outside the project has to review the contract before real money goes through it.
 
@@ -192,9 +191,3 @@ Open questions:
 ## Try it yourself
 
 Set it up as the [README](../README.md) says, start it with `pnpm dev` and open http://localhost:5273. Buying needs a second person. Open the same address in a private window, or in another browser, and keep both windows open. No passkey is needed. To sell while the page is closed, click "Allow notifications" in the normal window first.
-
-If `docker compose` isn't installed, this starts the same database:
-
-```bash
-docker run -d --name ink402-secrets-postgres -p 127.0.0.1:5532:5432 -e POSTGRES_USER=ink402 -e POSTGRES_PASSWORD=ink402_dev -e POSTGRES_DB=ink402 -v ink402-secrets_ink402_pgdata:/var/lib/postgresql/data postgres:17-alpine
-```

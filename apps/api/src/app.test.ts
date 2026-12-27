@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp, type Services } from "./app.js";
 import type { Ink402Db } from "./db/client.js";
 import { PushSender } from "./push.js";
+import { openTestDatabase } from "./test-database.js";
 
 const sendNotification = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("web-push", async (load) => ({ ...(await load<object>()), sendNotification }));
@@ -24,10 +25,13 @@ function signed(key: typeof passkey | null, by = owner) {
   return { words, passkey: key, noticeKey, signature: signature.toString("base64") };
 }
 
+const basics = () => ({ db: openTestDatabase(), config: { adminKey: "k".repeat(32) } });
+
 function start(saved: object | null = null) {
   const saveWallet = vi.fn(async () => {});
   const openWallet = vi.fn(async () => wallet);
   const app = createApp({
+    ...basics(),
     store: { findWallet: async () => saved, saveWallet },
     relayer: { openWallet, balance: async () => "499.96" },
     whisper: {},
@@ -73,7 +77,7 @@ describe("opening a wallet", () => {
     }
   });
 
-  it("lets one network address try five times an hour", async () => {
+  it("lets one caller try five times an hour", async () => {
     const { open } = start();
     for (let attempt = 0; attempt < 5; attempt++) expect((await open({})).status).toBe(400);
     expect((await open(signed(null))).status).toBe(429);
@@ -82,6 +86,12 @@ describe("opening a wallet", () => {
   it("gives 12 words only one wallet", async () => {
     const { open, openWallet } = start({ address: wallet });
     expect((await open(signed(null))).status).toBe(409);
+    expect(openWallet).not.toHaveBeenCalled();
+  });
+
+  it("gives the same answer when a request is repeated", async () => {
+    const { open, openWallet } = start({ address: wallet, ...signed(null) });
+    expect(await (await open(signed(null))).json()).toEqual({ address: wallet });
     expect(openWallet).not.toHaveBeenCalled();
   });
 
@@ -118,13 +128,16 @@ describe("turning on notifications", () => {
       { insert, select: () => found } as unknown as Ink402Db,
       {
         noticeKeyOf: async (address: string) => (address === wallet ? MASTERS_KEY : null),
-        getSystemAccount: async () => ({
-          publicKey: "server",
-          secretKey: Keypair.random().secret(),
-        }),
       } as never,
+      { push: { publicKey: "server", privateKey: "key" }, pushContact: "https://ink402.test" },
     );
-    const app = createApp({ store: {}, relayer: {}, whisper: {}, push } as unknown as Services);
+    const app = createApp({
+      ...basics(),
+      store: {},
+      relayer: {},
+      whisper: {},
+      push,
+    } as unknown as Services);
     return { insert, save: (body: object) => post(app, "/api/whisper/pushes", body) };
   }
 
@@ -166,6 +179,7 @@ describe("deleting an account", () => {
   async function remove(savedKey: string | null, signature: string) {
     const deleteWallet = vi.fn(async () => {});
     const app = createApp({
+      ...basics(),
       store: { noticeKeyOf: async () => savedKey, deleteWallet },
       relayer: {},
       whisper: {},
@@ -207,5 +221,25 @@ describe("the balance", () => {
     const response = await app.request(`/api/wallets/${wallet}/balance`);
     expect(await response.json()).toEqual({ balanceUsdc: "499.96" });
     expect((await app.request("/api/wallets/nobody/balance")).status).toBe(400);
+  });
+});
+
+describe("taking a secret down", () => {
+  const takeDown = (authorization?: string) => {
+    const withdraw = vi.fn(async () => true);
+    const app = createApp({ ...basics(), whisper: { withdraw } } as unknown as Services);
+    const headers: Record<string, string> = authorization ? { authorization } : {};
+    const path = `/api/whisper/secrets/${"ab".repeat(32)}`;
+    return { withdraw, response: app.request(path, { method: "DELETE", headers }) };
+  };
+
+  it("needs the operator's key", async () => {
+    for (const wrong of [undefined, "Bearer ", `Bearer ${"x".repeat(32)}`]) {
+      const { response, withdraw } = takeDown(wrong);
+      expect([400, 401]).toContain((await response).status);
+      expect(withdraw).not.toHaveBeenCalled();
+    }
+    const { response } = takeDown(`Bearer ${"k".repeat(32)}`);
+    expect(await (await response).json()).toEqual({ withdrawn: true });
   });
 });

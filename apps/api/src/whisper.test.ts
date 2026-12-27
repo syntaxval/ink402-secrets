@@ -90,10 +90,32 @@ describe("fees", () => {
   });
 });
 
+describe("titles", () => {
+  const send = async (title: string) => {
+    const seal = vi.fn(async () => ({ id }));
+    const service = { seal } as unknown as WhisperService;
+    const router = createWhisperRouter(service, {} as PushSender, { adminKey: "k".repeat(32) });
+    const body = JSON.stringify({ author, title, box, authorization: "AAAA" });
+    const headers = { "Content-Type": "application/json" };
+    return (await router.request("/secrets", { method: "POST", headers, body })).status;
+  };
+
+  it("may have emojis and any language, but nothing invisible", async () => {
+    for (const title of ["What I did 👩‍👩‍👧", "Żółć i jaźń", "مرحبا", "日本語"]) {
+      expect(await send(title)).toBe(201);
+    }
+    for (const title of ["a\u202Eb", "a\nb", "a\u200Bb", "a\u2066b", "a\u0000b"]) {
+      expect(await send(title)).toBe(400);
+    }
+  });
+});
+
 describe("the look of a note", () => {
   async function send(look: object) {
     const seal = vi.fn(async (..._: unknown[]) => ({ id }));
-    const router = createWhisperRouter({ seal } as unknown as WhisperService, {} as PushSender);
+    const router = createWhisperRouter({ seal } as unknown as WhisperService, {} as PushSender, {
+      adminKey: "k".repeat(32),
+    });
     const response = await router.request("/secrets", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

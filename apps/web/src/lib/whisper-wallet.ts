@@ -8,6 +8,9 @@ import { whisperStorage } from "./whisper-storage.js";
 
 const STORAGE_KEY = "ink402_wallet";
 
+/** Built into the page, so that a dishonest server can't name a contract that keeps the money. */
+const TRUSTED_CONTRACT = (import.meta.env.VITE_INK402_CONTRACT as string | undefined) ?? null;
+
 /** What this browser keeps. The 12 words themselves are never saved. */
 export interface WhisperWallet {
   address: string;
@@ -74,7 +77,8 @@ export async function restoreWallet(phrase: string): Promise<WhisperWallet> {
 }
 
 export function createPerson({ address, master, signer }: WhisperWallet): Person {
-  return new Person({ address, master, sign: signWith(signer) }, whisperStorage);
+  const wallet = { address, master, sign: signWith(signer) };
+  return new Person(wallet, whisperStorage, "", TRUSTED_CONTRACT);
 }
 
 function signWith(signer: WhisperWallet["signer"]) {

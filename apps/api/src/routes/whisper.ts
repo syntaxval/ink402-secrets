@@ -1,5 +1,7 @@
 import { NOTE_DESIGNS, SECRET_LIMITS } from "@ink402/shared";
 import { type Context, Hono } from "hono";
+import { bearerAuth } from "hono/bearer-auth";
+import type { Config } from "../config.js";
 import { isPushAddress, type PushSender } from "../push.js";
 import { WhisperRequestError, type WhisperService } from "../whisper.js";
 
@@ -8,6 +10,13 @@ const SECRET_ID = /^[0-9a-f]{64}$/;
 const POINT = /^[0-9a-f]{192}$/;
 const MAX_AUTHORIZATION_CHARS = 16 * 1024;
 const MAX_SEED = 2 ** 31 - 1;
+
+/**
+ * Line breaks, and characters that hide or turn around the text next to them. The one that joins
+ * emojis is fine.
+ */
+const HIDDEN_CHARACTERS =
+  /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\u200B\u200E\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/u;
 
 async function readFields<K extends string>(c: Context, names: K[]): Promise<Record<K, string>> {
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -37,7 +46,11 @@ function requireAddress(value: string) {
   if (!ADDRESS.test(value)) throw new WhisperRequestError("This isn't a wallet");
 }
 
-export function createWhisperRouter(service: WhisperService, push: PushSender) {
+export function createWhisperRouter(
+  service: WhisperService,
+  push: PushSender,
+  { adminKey }: Pick<Config, "adminKey">,
+) {
   const router = new Hono();
 
   router.get("/secrets", async (c) => c.json(await service.list()));
@@ -46,6 +59,11 @@ export function createWhisperRouter(service: WhisperService, push: PushSender) {
     const secret = await service.find(c.req.param("id"));
     return secret ? c.json({ box: secret.box }) : c.json({ error: "There is no such secret" }, 404);
   });
+
+  /** For the operator, when a title or a secret breaks the law. */
+  router.delete("/secrets/:id", bearerAuth({ token: adminKey }), async (c) =>
+    c.json({ withdrawn: await service.withdraw(c.req.param("id")) }),
+  );
 
   router.get("/secrets/:id/knowers", async (c) =>
     c.json({ knowers: await service.knowers(c.req.param("id")) }),
@@ -58,7 +76,12 @@ export function createWhisperRouter(service: WhisperService, push: PushSender) {
     return c.json({ secrets: await service.own(wallet) });
   });
 
-  router.get("/waiting", async (c) => c.json({ waiting: await service.waiting() }));
+  /** Buyers who wait for a secret that this wallet knows. */
+  router.get("/waiting/:wallet", async (c) => {
+    const wallet = c.req.param("wallet");
+    requireAddress(wallet);
+    return c.json({ waiting: await service.waitingFor(wallet) });
+  });
 
   router.get("/fees/new", async (c) => c.json(await service.fees(null)));
 
@@ -69,7 +92,7 @@ export function createWhisperRouter(service: WhisperService, push: PushSender) {
     return c.json(await service.fees(wallet));
   });
 
-  router.get("/push-key", async (c) => c.json({ publicKey: await push.publicKey() }));
+  router.get("/push-key", async (c) => c.json({ publicKey: push.publicKey }));
 
   router.post("/pushes", async (c) => {
     const { wallet, signature, ...address } = await readFields(c, [
@@ -111,6 +134,9 @@ export function createWhisperRouter(service: WhisperService, push: PushSender) {
         `The title must have 1 to ${SECRET_LIMITS.titleChars} characters`,
       );
     }
+    if (HIDDEN_CHARACTERS.test(body.title)) {
+      throw new WhisperRequestError("The title has invisible characters. Type it again.");
+    }
     if (body.authorization.length > MAX_AUTHORIZATION_CHARS) {
       throw new WhisperRequestError("This authorization is too long");
     }
@@ -128,8 +154,7 @@ export function createWhisperRouter(service: WhisperService, push: PushSender) {
 
   router.onError((err, c) => {
     if (err instanceof WhisperRequestError) return c.json({ error: err.message }, 400);
-    console.error("[ink402] Whisper request failed:", err);
-    return c.json({ error: "Something went wrong on our side. Please try again." }, 500);
+    throw err;
   });
 
   return router;

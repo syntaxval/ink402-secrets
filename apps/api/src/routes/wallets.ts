@@ -6,7 +6,6 @@ import {
 } from "@ink402/whisper";
 import { StrKey } from "@stellar/stellar-sdk";
 import { Hono } from "hono";
-import { resolveRequestRpId } from "../lib/rp-id.js";
 import type { Relayer } from "../relayer.js";
 import type { Store } from "../store.js";
 
@@ -51,14 +50,16 @@ function readRecord(body: Record<string, unknown> | null): WalletRecord | null {
 export function createWalletsRouter(store: Store, relayer: Relayer) {
   const router = new Hono();
 
-  router.get("/config", (c) => c.json({ rpId: resolveRequestRpId(c), rpName: "ink402" }));
-
   /** Open a wallet for the key from 12 words, and for a passkey if there is one. */
   router.post("/", async (c) => {
     const record = readRecord(await c.req.json().catch(() => null));
     if (!record) return c.json({ error: "These keys can't be read" }, 400);
-    if (await store.findWallet(record.words)) {
-      return c.json({ error: "These 12 words already have a wallet" }, 409);
+    const existing = await store.findWallet(record.words);
+    if (existing) {
+      // The same request again, because the first answer got lost.
+      return existing.signature === record.signature
+        ? c.json({ address: existing.address }, 201)
+        : c.json({ error: "These 12 words already have a wallet" }, 409);
     }
     const address = await relayer.openWallet(record);
     await store.saveWallet(address, record);

@@ -2,15 +2,13 @@ import { createHash } from "node:crypto";
 import { SECRET_LIMITS, usdcToAtomicUnits } from "@ink402/shared";
 import { WhisperContract } from "@ink402/whisper";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
-import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm";
+import type { Config } from "./config.js";
 import type { Ink402Db } from "./db/client.js";
 import { wallets, whisperAsks, whisperSecrets } from "./db/schema.js";
 import { xlmPriceUsd } from "./lib/xlm-price.js";
 import type { PushSender } from "./push.js";
 import type { Relayer } from "./relayer.js";
-import type { Store } from "./store.js";
-
-export const WHISPER_CONTRACT_ROLE = "contract:whisper";
 
 /**
  * What the server pays the network, in XLM. Asking includes the later answer or refund. Nearly all
@@ -29,6 +27,10 @@ const GIVE_UP_AFTER_MS = 10 * 60_000;
 
 const SECONDS_PER_LEDGER = 5;
 
+const CHECKS_PER_RUN = 4;
+const SENDING_CHECK_MS = 60_000;
+const WAITING_CHECK_MS = 60 * 60_000;
+
 const MAX_BOX_BYTES = 9 * 1024;
 
 /** What the page may know about a secret. */
@@ -40,7 +42,7 @@ const LISTED = {
   price: whisperSecrets.price,
   design: whisperSecrets.design,
   seed: whisperSecrets.seed,
-  buyers: sql<number>`(select count(*)::int from ${whisperAsks} where ${whisperAsks.secretId} = ${whisperSecrets.id} and ${whisperAsks.status} = 'told')`,
+  buyers: sql<number>`(select count(*) from ${whisperAsks} where ${whisperAsks.secretId} = ${whisperSecrets.id} and ${whisperAsks.status} = 'told')`,
 };
 
 type SecretRow = typeof whisperSecrets.$inferSelect;
@@ -169,30 +171,29 @@ function explain(err: unknown, action: keyof typeof REASONS): unknown {
  * what their transactions cost. `docs/whisper-lock.md` has the whole design.
  */
 export class WhisperService {
-  private checking = false;
+  /** Answers that are on their way to Stellar, by secret and buyer. */
+  private readonly answering = new Map<string, Promise<{ txHash: string }>>();
 
   constructor(
     private readonly db: Ink402Db,
-    private readonly store: Store,
     private readonly relayer: Relayer,
     private readonly push: PushSender,
+    private readonly config: Pick<Config, "contractId" | "treasury">,
   ) {}
 
-  async contractId(): Promise<string | null> {
-    return (await this.store.getSystemAccount(WHISPER_CONTRACT_ROLE))?.publicKey ?? null;
+  get contractId(): string {
+    return this.config.contractId;
   }
 
   /** What this wallet has to pay, in units of 0.0000001 USDC. Null is someone without a wallet. */
   async fees(wallet: string | null) {
-    const [treasury, xlmPrice, owesOpening] = await Promise.all([
-      this.store.getSystemAccount("treasury"),
+    const [xlmPrice, owesOpening] = await Promise.all([
       xlmPriceUsd(),
       wallet === null || this.owesOpening(wallet),
     ]);
-    if (!treasury) throw new WhisperRequestError("The server has no wallet for its fees yet");
     const opening = owesOpening ? feeFor(NETWORK_COST.opening, xlmPrice) : 0n;
     return {
-      helper: treasury.publicKey,
+      helper: this.config.treasury,
       seal: String(feeFor(NETWORK_COST.seal, xlmPrice) + opening),
       ask: String(feeFor(NETWORK_COST.ask, xlmPrice) + opening),
       opening: String(opening),
@@ -208,13 +209,21 @@ export class WhisperService {
     return opened?.paid === false;
   }
 
-  /** Send what someone signed, but only if their fee covers what the network takes for it. */
-  private async submitPaid(
+  /**
+   * Try what someone signed, without sending it. Only for wallets that we opened, because their
+   * code is known to be cheap, and only if the fee covers what the network takes.
+   */
+  private async preparePaid(
     who: string,
     request: PaidRequest,
     contractId: string,
     action: "seal" | "ask",
   ) {
+    const [known] = await this.db
+      .select({ address: wallets.address })
+      .from(wallets)
+      .where(eq(wallets.address, who));
+    if (!known) throw new WhisperRequestError("There is no such wallet");
     const fees = await this.fees(who);
     if (request.helper !== fees.helper || request.fee < BigInt(fees[action])) {
       throw new WhisperRequestError("The price has changed. Reload the page and try again.");
@@ -222,24 +231,26 @@ export class WhisperService {
     // The opening part was spent when the wallet was made, so it can't pay for this too.
     const forThis = request.fee - BigInt(fees.opening);
     const maxFee = mostCoveredBy(forThis, await xlmPriceUsd());
-    try {
-      const target = { contractId, functionName: action, maxFee };
-      await this.relayer.submitFor(who, request.entry, target);
-    } catch (err) {
+    const target = { contractId, functionName: action, maxFee };
+    const send = await this.relayer.prepareFor(who, request.entry, target).catch((err) => {
       throw explain(err, action);
-    }
-    await this.db.update(wallets).set({ openingPaid: true }).where(eq(wallets.address, who));
+    });
+    return async () => {
+      await send().catch((err) => {
+        throw explain(err, action);
+      });
+      await this.db.update(wallets).set({ openingPaid: true }).where(eq(wallets.address, who));
+    };
   }
 
   async list() {
-    const contractId = await this.contractId();
     const secrets = await this.db
       .select(LISTED)
       .from(whisperSecrets)
       .where(and(eq(whisperSecrets.sealed, true), eq(whisperSecrets.withdrawn, false)))
       .orderBy(desc(whisperSecrets.createdAt))
       .limit(100);
-    return { contractId, secrets };
+    return { contractId: this.contractId, secrets };
   }
 
   /** Everything a wallet wrote or paid for. It's a hint, because the page checks on Stellar. */
@@ -290,24 +301,35 @@ export class WhisperService {
     return row ?? null;
   }
 
-  async waiting() {
+  /** Buyers who wait for something that this wallet wrote or bought. The longest wait is first. */
+  async waitingFor(wallet: string) {
+    const bought = this.db
+      .select({ id: whisperAsks.secretId })
+      .from(whisperAsks)
+      .where(and(eq(whisperAsks.buyer, wallet), eq(whisperAsks.status, "told")));
     return this.db
       .select({ id: whisperAsks.secretId, buyer: whisperAsks.buyer })
       .from(whisperAsks)
-      .where(eq(whisperAsks.status, "waiting"))
+      .innerJoin(whisperSecrets, eq(whisperSecrets.id, whisperAsks.secretId))
+      .where(
+        and(
+          eq(whisperAsks.status, "waiting"),
+          or(eq(whisperSecrets.author, wallet), inArray(whisperAsks.secretId, bought)),
+        ),
+      )
       .orderBy(whisperAsks.createdAt)
-      .limit(200);
+      .limit(50);
   }
 
   async seal(
     body: { author: string; title: string; box: string; authorization: string },
     look: { design: string; seed: number } | null,
   ) {
-    const contractId = await this.contractId();
-    if (!contractId) throw new WhisperRequestError("Selling isn't set up yet");
+    const { contractId } = this;
     const request = readSealRequest(body);
     const { id, price } = request;
     const { author, title, box } = body;
+    const send = await this.preparePaid(author, request, contractId, "seal");
     // Save the text before the fee is paid. If the server stops in between, the check below
     // finds the secret on Stellar and publishes it.
     const added = await this.db
@@ -316,7 +338,7 @@ export class WhisperService {
       .onConflictDoNothing()
       .returning();
     if (added.length === 0) throw new WhisperRequestError("This secret is already here");
-    await this.submitPaid(author, request, contractId, "seal");
+    await send();
     await this.db.update(whisperSecrets).set({ sealed: true }).where(eq(whisperSecrets.id, id));
     return { id };
   }
@@ -329,16 +351,20 @@ export class WhisperService {
     if (!secret?.sealed || secret.withdrawn) {
       throw new WhisperRequestError("This secret isn't for sale any more");
     }
+    const send = await this.preparePaid(buyer, request, secret.contractId, "ask");
     // Save this before the money moves, so a stopped server still finds the buyer again. A new
     // try restarts the clock, or the check could drop it because of an old one that failed.
+    const now = new Date();
+    const values = { createdAt: now, checkAt: now.getTime() + SENDING_CHECK_MS };
     await this.db
       .insert(whisperAsks)
-      .values({ secretId: id, buyer, status: "sending" })
+      .values({ secretId: id, buyer, status: "sending", ...values })
       .onConflictDoUpdate({
         target: [whisperAsks.secretId, whisperAsks.buyer],
-        set: { createdAt: new Date() },
+        set: values,
+        setWhere: eq(whisperAsks.status, "sending"),
       });
-    await this.submitPaid(buyer, request, secret.contractId, "ask");
+    await send();
     await this.startWaiting({ secretId: id, buyer }, secret);
     return { id };
   }
@@ -346,13 +372,27 @@ export class WhisperService {
   /** Send an answer. The buyer's fee has covered it. A wrong answer is refused for free. */
   async answer(body: { id: string; buyer: string; teller: string; key: string; hint: string }) {
     const { id, buyer, teller, key, hint } = body;
-    const secret = await this.find(id);
+    const [secret, asked] = await Promise.all([this.find(id), this.findAsk(id, buyer)]);
     if (!secret) throw new WhisperRequestError("There is no such secret");
+    if (asked?.status !== "waiting") {
+      throw new WhisperRequestError("This buyer isn't waiting any more");
+    }
     const contract = new WhisperContract(secret.contractId);
+    const operation = contract.tellOperation(id, buyer, teller, { key, hint });
+    const ask = `${id}|${buyer}`;
     try {
-      const { txHash } = await this.relayer.submitOperation(
-        contract.tellOperation(id, buyer, teller, { key, hint }),
-      );
+      const until = (await contract.asked(id, buyer))?.until;
+      if (until === undefined) throw new WhisperRequestError("This buyer isn't waiting any more");
+      // Once it is on Stellar, the buyer can read it. So it must not arrive after the money went
+      // back, and Stellar refuses it then.
+      const send = await this.relayer.prepare(operation, { lastLedger: until });
+      // Several people may answer at once. One is enough, and the others get the same result.
+      let sending = this.answering.get(ask);
+      if (!sending) {
+        sending = send().finally(() => this.answering.delete(ask));
+        this.answering.set(ask, sending);
+      }
+      const { txHash } = await sending;
       await this.setStatus({ secretId: id, buyer }, "told");
       // Only the ink marks need it, so an answer still counts without it.
       await contract
@@ -365,10 +405,30 @@ export class WhisperService {
     }
   }
 
+  private async findAsk(secretId: string, buyer: string): Promise<AskRow | null> {
+    const [row] = await this.db
+      .select()
+      .from(whisperAsks)
+      .where(and(eq(whisperAsks.secretId, secretId), eq(whisperAsks.buyer, buyer)));
+    return row ?? null;
+  }
+
   /** The money is in the contract. Wake everyone who can answer. */
   private async startWaiting(ask: Pick<AskRow, "secretId" | "buyer">, secret: SecretRow) {
-    // The check and the request can both get here. Only the first one wakes people.
-    if (!(await this.setStatus(ask, "waiting", "sending"))) return;
+    // The check and the request can both get here. Only the first one wakes people. The row may be
+    // gone if the payment took very long.
+    const { secretId, buyer } = ask;
+    const checkAt = Date.now() + WAITING_CHECK_MS;
+    const isFirst = await this.db
+      .insert(whisperAsks)
+      .values({ secretId, buyer, status: "waiting", checkAt })
+      .onConflictDoUpdate({
+        target: [whisperAsks.secretId, whisperAsks.buyer],
+        set: { status: "waiting", checkAt },
+        setWhere: eq(whisperAsks.status, "sending"),
+      })
+      .returning({ buyer: whisperAsks.buyer });
+    if (isFirst.length === 0) return;
     // The buyer shouldn't have to wait for the push services.
     void this.wakeKnowers(ask.buyer, secret).catch((err) => logFailure("push", secret.id, err));
   }
@@ -386,6 +446,7 @@ export class WhisperService {
         .limit(20),
     ]);
     if (!ask) return;
+    await this.checkAgainAt({ secretId: id, buyer }, ask.until, ledger);
     await this.push.wake(
       [author, ...knowers.map(({ wallet }) => wallet)],
       { id, contractId, buyer, title },
@@ -403,49 +464,70 @@ export class WhisperService {
       .where(and(eq(whisperAsks.secretId, secretId), eq(whisperAsks.buyer, buyer)));
   }
 
-  /** True if it changed something. */
-  private async setStatus(
-    { secretId, buyer }: Pick<AskRow, "secretId" | "buyer">,
-    status: "waiting" | "told",
-    onlyFrom?: "sending",
-  ): Promise<boolean> {
-    const changed = await this.db
+  private async setStatus({ secretId, buyer }: Pick<AskRow, "secretId" | "buyer">, status: "told") {
+    await this.db
       .update(whisperAsks)
       .set({ status })
-      .where(
-        and(
-          eq(whisperAsks.secretId, secretId),
-          eq(whisperAsks.buyer, buyer),
-          onlyFrom && eq(whisperAsks.status, onlyFrom),
-        ),
-      )
-      .returning({ id: whisperAsks.secretId });
+      .where(and(eq(whisperAsks.secretId, secretId), eq(whisperAsks.buyer, buyer)));
+  }
+
+  /** Look again when the time is up, to return the money. */
+  private async checkAgainAt(
+    { secretId, buyer }: Pick<AskRow, "secretId" | "buyer">,
+    until: number,
+    ledger: number,
+  ) {
+    const left = Math.max(0, until + 2 - ledger) * SECONDS_PER_LEDGER * 1000;
+    await this.db
+      .update(whisperAsks)
+      .set({ checkAt: Date.now() + Math.min(left, WAITING_CHECK_MS) })
+      .where(and(eq(whisperAsks.secretId, secretId), eq(whisperAsks.buyer, buyer)));
+  }
+
+  /** Take a secret off the wall. People who paid for it keep it. */
+  async withdraw(id: string): Promise<boolean> {
+    const changed = await this.db
+      .update(whisperSecrets)
+      .set({ withdrawn: true })
+      .where(eq(whisperSecrets.id, id))
+      .returning({ id: whisperSecrets.id });
     return changed.length > 0;
   }
 
-  /** Compare every open row with Stellar, and return money that waited too long. */
-  async check(): Promise<void> {
-    if (this.checking) return;
-    this.checking = true;
-    try {
-      const [secrets, asks] = await Promise.all([
-        this.db.select().from(whisperSecrets).where(eq(whisperSecrets.sealed, false)).limit(200),
-        this.db
-          .select({ ask: whisperAsks, contractId: whisperSecrets.contractId })
-          .from(whisperAsks)
-          .innerJoin(whisperSecrets, eq(whisperSecrets.id, whisperAsks.secretId))
-          .where(inArray(whisperAsks.status, ["sending", "waiting"]))
-          .limit(200),
-      ]);
-      for (const secret of secrets) {
-        await this.checkSecret(secret).catch((err) => logFailure("secret", secret.id, err));
-      }
-      for (const { ask, contractId } of asks) {
-        await this.checkAsk(ask, contractId).catch((err) => logFailure("ask", ask.secretId, err));
-      }
-    } finally {
-      this.checking = false;
+  /**
+   * Compare open rows with Stellar, and return money that waited too long. Returns when to come
+   * back, or null if nothing is open. Cloudflare allows few requests per run, so each takes a few.
+   */
+  async check(): Promise<number | null> {
+    const isOpen = inArray(whisperAsks.status, ["sending", "waiting"]);
+    const [secrets, asks] = await Promise.all([
+      this.db
+        .select()
+        .from(whisperSecrets)
+        .where(eq(whisperSecrets.sealed, false))
+        .orderBy(sql`random()`)
+        .limit(CHECKS_PER_RUN),
+      this.db
+        .select({ ask: whisperAsks, contractId: whisperSecrets.contractId })
+        .from(whisperAsks)
+        .innerJoin(whisperSecrets, eq(whisperSecrets.id, whisperAsks.secretId))
+        .where(and(isOpen, lte(whisperAsks.checkAt, Date.now())))
+        .orderBy(whisperAsks.checkAt)
+        .limit(CHECKS_PER_RUN),
+    ]);
+    for (const secret of secrets) {
+      await this.checkSecret(secret).catch((err) => logFailure("secret", secret.id, err));
     }
+    for (const { ask, contractId } of asks) {
+      await this.checkAsk(ask, contractId).catch((err) => logFailure("ask", ask.secretId, err));
+    }
+    const [next] = await this.db
+      .select({ at: whisperAsks.checkAt })
+      .from(whisperAsks)
+      .where(isOpen)
+      .orderBy(whisperAsks.checkAt)
+      .limit(1);
+    return secrets.length > 0 ? Date.now() : (next?.at ?? null);
   }
 
   private async checkSecret(row: SecretRow) {
@@ -458,9 +540,21 @@ export class WhisperService {
   }
 
   private async checkAsk(row: AskRow, contractId: string) {
-    const here = and(eq(whisperAsks.secretId, row.secretId), eq(whisperAsks.buyer, row.buyer));
+    const { secretId, buyer } = row;
+    const isRow = and(eq(whisperAsks.secretId, secretId), eq(whisperAsks.buyer, buyer));
+    // If this fails, the others come first next time.
+    await this.db
+      .update(whisperAsks)
+      .set({ checkAt: Date.now() + SENDING_CHECK_MS })
+      .where(isRow);
+    // The buyer may have tried again in the meantime. Then the row is about something newer.
+    const isUnchanged = and(
+      isRow,
+      eq(whisperAsks.status, row.status),
+      eq(whisperAsks.createdAt, row.createdAt),
+    );
     const contract = new WhisperContract(contractId);
-    const knower = await contract.knower(row.secretId, row.buyer);
+    const knower = await contract.knower(secretId, buyer);
     if (knower) {
       await this.setStatus(row, "told");
       await this.saveNumber(row, knower.number);
@@ -468,16 +562,18 @@ export class WhisperService {
     }
     const [ledger, ask] = await Promise.all([
       contract.latestLedger(),
-      contract.asked(row.secretId, row.buyer),
+      contract.asked(secretId, buyer),
     ]);
     if (!ask) {
-      if (isOld(row.createdAt)) await this.db.delete(whisperAsks).where(here);
+      if (isOld(row.createdAt)) await this.db.delete(whisperAsks).where(isUnchanged);
     } else if (ledger > ask.until) {
-      await this.relayer.submitOperation(contract.refundOperation(row.secretId, row.buyer));
-      await this.db.delete(whisperAsks).where(here);
+      await this.relayer.submitOperation(contract.refundOperation(secretId, buyer));
+      await this.db.delete(whisperAsks).where(isUnchanged);
     } else if (row.status === "sending") {
-      const secret = await this.find(row.secretId);
+      const secret = await this.find(secretId);
       if (secret) await this.startWaiting(row, secret);
+    } else {
+      await this.checkAgainAt(row, ask.until, ledger);
     }
   }
 }

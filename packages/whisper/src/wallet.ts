@@ -6,7 +6,7 @@ import { PUBLIC_RPC_URL, type SignHash } from "./contract.js";
  * The fingerprint of the code that every wallet runs, `contracts/passkey-account`. It is fixed here
  * because a wallet with other code could let anyone in. `upload-passkey-wasm.ts` compares it.
  */
-export const WALLET_CODE_HASH = "ec4cd823adbfbf794121500da5afc050d44bdaa069dad72a303576fa830db104";
+export const WALLET_CODE_HASH = "bafddc0c14b2f7b528f7268da413d994a324e9f524e14219880d6416803911c3";
 
 /** A new wallet may take a moment to show up on Stellar's public server. */
 const ATTEMPTS = 8;

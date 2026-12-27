@@ -234,12 +234,12 @@ const carlFees = await carl.person.fees();
 await refuses(
   "nobody gets around the fee",
   carl.person.buy(listed, HOUR, { ...carlFees, ask: "0" }),
-  /fee has changed/,
+  /price has changed/,
 );
 await refuses(
   "nobody pays the fee to themselves",
   carl.person.buy(listed, HOUR, { ...carlFees, helper: carl.wallet.address }),
-  /fee has changed/,
+  /price has changed/,
 );
 
 // A dishonest server.
@@ -250,7 +250,7 @@ const liar = createServer((request, response) => {
   response.end(JSON.stringify(path ? lie[path] : {}));
 }).listen(0);
 const liarUrl = `http://localhost:${(liar.address() as AddressInfo).port}`;
-lie = { "/api/whisper/waiting": { waiting: [{ id, buyer: carl.wallet.address }] } };
+lie = { "/api/whisper/waiting/": { waiting: [{ id, buyer: carl.wallet.address }] } };
 const [tricked] = await new Person(anna.wallet, anna.storage, liarUrl).answerWaiting();
 check(
   "Anna ignores a buyer the server made up",
@@ -280,7 +280,7 @@ const annaOnLiar = new Person(anna.wallet, copy, liarUrl);
 await refuses(
   "Anna notices that the server kept her answer",
   annaOnLiar.answer(id, ben.wallet.address),
-  /isn't on Stellar yet/,
+  /hasn't arrived yet/,
 );
 await refuses(
   "and then answers nobody else",
@@ -294,11 +294,11 @@ await refuses(
   openWallet(carl.words, carl.wallet.master, null, liarUrl),
   /isn't only yours/,
 );
-const carlsRecord = await (
+const carlsRecord = (await (
   await fetch(
     `${API}/api/wallets/by-words/${Buffer.from(carl.words.rawPublicKey()).toString("hex")}`,
   )
-).json();
+).json()) as object;
 lie = { "/api/wallets/by-words": { ...carlsRecord, address: anna.wallet.address } };
 await refuses(
   "Carl won't take back a wallet that isn't his",

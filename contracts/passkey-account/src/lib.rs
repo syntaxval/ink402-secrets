@@ -181,7 +181,8 @@ impl CustomAccountInterface for PasskeyAccount {
                     SignerKey::Ed25519(_) => return Err(AccountError::WrongSignerKind),
                 };
 
-                // 2. Validate WebAuthn authenticatorData length & User Present (UP) flag
+                // 2. Validate WebAuthn authenticatorData length. The user has to be present (UP) and
+                //    verified (UV), so a stolen security key isn't enough without its PIN
                 if sig.authenticator_data.len() < 37 {
                     return Err(AccountError::InvalidAuthenticatorData);
                 }
@@ -189,7 +190,7 @@ impl CustomAccountInterface for PasskeyAccount {
                     .authenticator_data
                     .get(32)
                     .ok_or(AccountError::InvalidAuthenticatorData)?;
-                if (flags & 0x01) == 0 {
+                if (flags & 0x05) != 0x05 {
                     return Err(AccountError::UserNotPresent);
                 }
 

@@ -104,6 +104,8 @@ export class Person {
     readonly wallet: Wallet,
     private readonly storage: Storage,
     private readonly apiUrl = "",
+    /** The only contract that may get money. Without it, the server names one. */
+    private readonly trustedContract: string | null = null,
   ) {}
 
   async list(): Promise<{ contractId: string | null; secrets: ListedSecret[] }> {
@@ -131,7 +133,7 @@ export class Person {
     fees: Fees,
     look?: { design: string; seed: number },
   ): Promise<string> {
-    const { contractId } = await this.list();
+    const contractId = this.trustedContract ?? (await this.list()).contractId;
     if (!contractId) throw new Error("Selling isn't set up yet");
     const sealed = await sealText(text, this.wallet.master, contractId);
     const authorization = await new WhisperContract(contractId).signSeal(
@@ -158,6 +160,9 @@ export class Person {
   /** Pay for a secret. The money waits in the contract until someone passes the key on. */
   async buy(listed: ListedSecret, waitLedgers: number, fees: Fees): Promise<void> {
     const { id, contractId } = listed;
+    if (this.trustedContract && contractId !== this.trustedContract) {
+      throw new Error("This secret isn't sold by the contract that this page trusts");
+    }
     const contract = new WhisperContract(contractId);
     // The server says the price and sends the text, so compare them with Stellar before paying.
     const [secret, progress] = await Promise.all([
@@ -204,7 +209,10 @@ export class Person {
   async answerWaiting(): Promise<Array<WaitingBuyer & { error?: string }>> {
     const { known, handed } = await this.memory();
     if (Object.keys(known).length === 0) return [];
-    const { waiting } = await this.api<{ waiting: WaitingBuyer[] }>("GET", "/api/whisper/waiting");
+    const { waiting } = await this.api<{ waiting: WaitingBuyer[] }>(
+      "GET",
+      `/api/whisper/waiting/${this.wallet.address}`,
+    );
     const mine = waiting.filter(({ id, buyer }) => known[id] && buyer !== this.wallet.address);
     // An answer that is still on its way comes first, because it holds up the others.
     const isHanded = (one: WaitingBuyer) => one.id === handed?.id && one.buyer === handed.buyer;

@@ -9,7 +9,8 @@ export function useAnswers(person: Person | null) {
   const { data } = useQuery({
     queryKey,
     enabled: person !== null,
-    refetchInterval: 5_000,
+    // A free Cloudflare account takes 100,000 requests a day from everyone together.
+    refetchInterval: () => (document.hidden ? 30_000 : 10_000),
     refetchIntervalInBackground: true,
     queryFn: async () => {
       const answered = await navigator.locks.request(

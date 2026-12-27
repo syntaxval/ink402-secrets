@@ -67,19 +67,19 @@ export default function NotesApp() {
       if (!response.ok) throw new Error(`The server didn't answer (${response.status})`);
       return ((await response.json()) as { secrets: ListedSecret[] }).secrets;
     },
-    refetchInterval: 10_000,
+    refetchInterval: 30_000,
   });
   const own = useQuery({
     queryKey: ["whisper", "own", person?.wallet.address],
     queryFn: () => person?.own() ?? [],
     enabled: person !== null,
-    refetchInterval: 10_000,
+    refetchInterval: 30_000,
   });
   const balance = useQuery({
     queryKey: ["whisper", "balance", person?.wallet.address],
     queryFn: () => fetchBalance(person?.wallet.address ?? ""),
     enabled: person !== null,
-    refetchInterval: 20_000,
+    refetchInterval: 60_000,
   });
   // Ask early, so the fee is there when someone wants to buy or sell.
   const fees = useFees(person);

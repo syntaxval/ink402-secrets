@@ -3,7 +3,9 @@ import type { Fees } from "@ink402/whisper";
 
 /** Ask this device for a new passkey. */
 export async function createWalletPasskey() {
-  const { rpId, rpName } = await call<{ rpId: string; rpName: string }>("/api/wallets/config");
+  // Passkeys belong to the site that makes them. They stop working if it moves to another address.
+  const rpId = window.location.hostname;
+  const rpName = "ink402";
   const created = new Date().toLocaleString(undefined, {
     month: "short",
     day: "numeric",

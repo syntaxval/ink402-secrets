@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { build, defineConfig, type Plugin } from "vite";
+import { build, defineConfig, loadEnv, type Plugin } from "vite";
 
 const WORKER_FILE = "whisper-worker.js";
 
@@ -44,22 +44,27 @@ const whisperWorker: Plugin = {
   },
 };
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), whisperWorker],
-  server: {
-    port: 5273,
-    allowedHosts: true,
-    proxy: {
-      "/api": {
-        target: "http://localhost:4120",
-        changeOrigin: true,
-        xfwd: true,
-      },
-      "/health": {
-        target: "http://localhost:4120",
-        changeOrigin: true,
-        xfwd: true,
+export default defineConfig(({ command, mode }) => {
+  if (command === "build" && !loadEnv(mode, import.meta.dirname).VITE_INK402_CONTRACT) {
+    throw new Error("The page doesn't know its contract. Run `set-up production` in apps/api.");
+  }
+  return {
+    plugins: [react(), tailwindcss(), whisperWorker],
+    server: {
+      port: 5273,
+      allowedHosts: true,
+      proxy: {
+        "/api": {
+          target: "http://localhost:4120",
+          changeOrigin: true,
+          xfwd: true,
+        },
+        "/health": {
+          target: "http://localhost:4120",
+          changeOrigin: true,
+          xfwd: true,
+        },
       },
     },
-  },
+  };
 });

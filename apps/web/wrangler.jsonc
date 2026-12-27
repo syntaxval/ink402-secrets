@@ -1,0 +1,10 @@
+{
+  "$schema": "../api/node_modules/wrangler/config-schema.json",
+  "name": "ink402",
+  "pages_build_output_dir": "dist",
+  "compatibility_date": "2026-08-15",
+  // The server is in `apps/api`. Deploy that first.
+  "durable_objects": {
+    "bindings": [{ "name": "SERVER", "class_name": "Ink402Server", "script_name": "ink402-api" }]
+  }
+}

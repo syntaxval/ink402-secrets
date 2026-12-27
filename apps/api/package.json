@@ -4,26 +4,26 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "start": "tsx src/index.ts",
-    "build": "tsc --noEmit",
+    "dev": "wrangler dev --port 4120 --env-file \"$HOME/.ink402-secrets/local.env\"",
+    "build": "wrangler deploy --dry-run --outdir dist",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "set-up": "tsx src/scripts/set-up.ts",
+    "ship": "wrangler deploy"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
     "@ink402/shared": "workspace:*",
     "@ink402/whisper": "workspace:*",
     "@stellar/stellar-sdk": "^17.5.0",
     "drizzle-orm": "^0.45.4",
-    "hono": "^5.0.5",
-    "postgres": "^4.2.0",
+    "hono": "^4.13.28",
     "web-push": "4.0.0"
   },
   "devDependencies": {
     "@types/web-push": "3.6.4",
-    "drizzle-kit": "^0.31.11"
+    "drizzle-kit": "^0.31.11",
+    "@cloudflare/workers-types": "^4",
+    "wrangler": "^4.177.0"
   }
 }

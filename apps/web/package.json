@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "ship": "wrangler pages deploy --branch main",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   },
@@ -29,6 +30,7 @@
     "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^5.0.0",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "wrangler": "^4.177.0"
   }
 }

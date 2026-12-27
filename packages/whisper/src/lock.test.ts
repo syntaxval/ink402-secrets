@@ -1,3 +1,4 @@
+import { bls12_381 } from "@noble/curves/bls12-381";
 import { describe, expect, it } from "vitest";
 import { authorKey, buyerKeys, openText, sealText as seal, unwrap, wrapFor } from "./lock.js";
 
@@ -36,6 +37,20 @@ describe("the whisper lock", () => {
     expect(() => wrapFor(key, { ...anna, checkKey: ben.checkKey })).toThrow("belong together");
     const empty = { wrapKey: `40${"00".repeat(95)}`, checkKey: `40${"00".repeat(191)}` };
     expect(() => wrapFor(key, empty)).toThrow();
+  });
+
+  it("refuses buyer keys that Stellar can't read", async () => {
+    const prime = bls12_381.fields.Fp.ORDER;
+    // The same point with a number that is one round too high. It has to fit in 381 bits.
+    const tooBig = (key: string) =>
+      (BigInt(`0x${key.slice(0, 96)}`) + prime).toString(16).padStart(96, "0") + key.slice(96);
+    const fits = (key: string) => BigInt(`0x${key.slice(0, 96)}`) + prime < 1n << 381n;
+    let keys = await createBuyerKeys();
+    while (!fits(keys.checkKey) || !fits(keys.wrapKey)) keys = await createBuyerKeys();
+    const { checkKey, wrapKey } = keys;
+    const { key } = await sealText("x");
+    expect(() => wrapFor(key, { checkKey: tooBig(checkKey), wrapKey })).toThrow("written wrong");
+    expect(() => wrapFor(key, { checkKey, wrapKey: tooBig(wrapKey) })).toThrow("written wrong");
   });
 
   it("wraps differently each time and hides how long a short secret is", async () => {

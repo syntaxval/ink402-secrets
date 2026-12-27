@@ -17,7 +17,7 @@ export function useFees(person: Person | null, isNeeded = true) {
     queryKey: ["whisper", "fees", person?.wallet.address ?? "new"],
     queryFn: () => (person ? person.fees() : fetchFeesForNewWallet()),
     enabled: isNeeded,
-    refetchInterval: 60_000,
+    refetchInterval: 120_000,
   });
 }
 

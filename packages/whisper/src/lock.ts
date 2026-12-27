@@ -67,10 +67,15 @@ async function ownNumber(master: string, purpose: "seal" | "ask", contractId: st
   return (BigInt(`0x${bytesToHex(new Uint8Array(bits))}`) % (order - 1n)) + 1n;
 }
 
-/** Refuses points that aren't on the curve, and the zero point, which would hide nothing. */
+/**
+ * Refuses points that aren't on the curve, and the zero point, which would hide nothing. The same
+ * point can also be written with numbers that are too big. This library accepts that and Stellar
+ * doesn't, so an answer to such a buyer would never arrive and would hold up all others.
+ */
 function readG1(value: string): G1Point {
   const point = G1.fromHex(value);
   point.assertValidity();
+  if (point.toHex(false) !== value) throw new Error("This key is written wrong");
   if (point.equals(G1.ZERO)) throw new Error("This key is empty");
   return point;
 }
@@ -78,6 +83,7 @@ function readG1(value: string): G1Point {
 function readG2(value: string) {
   const point = G2.fromHex(value);
   point.assertValidity();
+  if (point.toHex(false) !== value) throw new Error("This key is written wrong");
   if (point.equals(G2.ZERO)) throw new Error("This key is empty");
   return point;
 }

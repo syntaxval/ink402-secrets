@@ -1,19 +1,15 @@
 import { isNoticeSignedBy } from "@ink402/whisper";
-import { StrKey } from "@stellar/stellar-sdk";
 import { desc, eq, inArray } from "drizzle-orm";
-import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
+import { sendNotification, WebPushError } from "web-push";
+import type { Config } from "./config.js";
 import type { Ink402Db } from "./db/client.js";
 import { whisperPushes } from "./db/schema.js";
 import type { Store } from "./store.js";
 
-const PUSH_KEY_ROLE = "push";
 const BROWSERS_PER_WALLET = 5;
 const BROWSERS_PER_SALE = 20;
 const SECONDS_TO_SEND = 10;
 const SECONDS_TO_TEST = 60;
-
-/** Push services write to this address if something is wrong. Set your own before going public. */
-const CONTACT = process.env.INK402_PUSH_CONTACT ?? "https://example.com";
 
 /** The server sends requests to these addresses, so it takes only those of real push services. */
 const PUSH_SERVICES = [
@@ -44,22 +40,20 @@ export function isPushAddress({ endpoint, p256dh, auth }: PushAddress): boolean 
 
 /** Wakes browsers whose page is closed. Apple, Google or Mozilla deliver the message. */
 export class PushSender {
-  private keys: Promise<{ publicKey: string; privateKey: string }> | null = null;
-
   constructor(
     private readonly db: Ink402Db,
     private readonly store: Store,
+    private readonly config: Pick<Config, "push" | "pushContact">,
   ) {}
 
-  /** Browsers only accept pushes from the key they were given. */
-  async publicKey(): Promise<string> {
-    return (await this.loadKeys()).publicKey;
+  get publicKey(): string {
+    return this.config.push.publicKey;
   }
 
   /** False if the wallet's owner didn't sign this. Otherwise anyone could push out their browsers. */
   async save(wallet: string, address: PushAddress, signature: string): Promise<boolean> {
     const noticeKey = await this.store.noticeKeyOf(wallet);
-    const notice = { wallet, serverKey: await this.publicKey(), ...address };
+    const notice = { wallet, serverKey: this.publicKey, ...address };
     if (!noticeKey || !isNoticeSignedBy(noticeKey, notice, signature)) return false;
     const [known] = await this.db
       .select({ wallet: whisperPushes.wallet })
@@ -101,7 +95,7 @@ export class PushSender {
   private async send({ endpoint, p256dh, auth }: PushAddress, message: unknown, seconds: number) {
     try {
       await sendNotification({ endpoint, keys: { p256dh, auth } }, JSON.stringify(message), {
-        vapidDetails: { subject: CONTACT, ...(await this.loadKeys()) },
+        vapidDetails: { subject: this.config.pushContact, ...this.config.push },
         TTL: seconds,
         urgency: "high",
         timeout: SECONDS_TO_SEND * 1000,
@@ -117,30 +111,5 @@ export class PushSender {
       }
       console.error(`[ink402] ${new URL(endpoint).hostname} refused a push:`, status ?? err);
     }
-  }
-
-  private loadKeys() {
-    this.keys ??= this.readOrCreateKeys().catch((err) => {
-      this.keys = null;
-      throw err;
-    });
-    return this.keys;
-  }
-
-  private async readOrCreateKeys() {
-    const saved = await this.store.getSystemAccount(PUSH_KEY_ROLE);
-    if (saved) {
-      const privateKey = Buffer.from(StrKey.decodeEd25519SecretSeed(saved.secretKey));
-      return { publicKey: saved.publicKey, privateKey: privateKey.toString("base64url") };
-    }
-    const keys = generateVAPIDKeys();
-    await this.store.saveSystemAccount({
-      role: PUSH_KEY_ROLE,
-      publicKey: keys.publicKey,
-      // The store locks everything that is written like a wallet key. This one is 32 bytes too.
-      secretKey: StrKey.encodeEd25519SecretSeed(Buffer.from(keys.privateKey, "base64url")),
-      creationTxHash: null,
-    });
-    return keys;
   }
 }
