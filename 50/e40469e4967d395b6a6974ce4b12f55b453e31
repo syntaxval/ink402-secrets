@@ -1,0 +1,19 @@
+apps/web/src/components/notes/NotesApp.tsx
+  s_f0612993d4181b::t_9f7d9dc2d3f5ef 240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "50e40469e4967d395b6a6974ce4b12f55b453e31",
+  "prompts": {},
+  "sessions": {
+    "s_f0612993d4181b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_f0612993d4181b",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
