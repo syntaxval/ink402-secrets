@@ -79,7 +79,7 @@ Things to know:
 - **Passkeys belong to the address.** If the site moves to another domain, existing passkeys stop working there. The 12 words still work.
 - **Stellar wipes its test network about four times a year.** All wallets, notes and money are gone then. Then delete the old server and its database with `wrangler delete` in `apps/api`, delete `production.env`, and run every step again.
 - **The free plan has daily limits.** It takes 100,000 requests a day from everyone together. An open page with a wallet makes about 700 an hour, so that is about 140 hours of open pages a day. After that the site stops until midnight UTC. It doesn't cost anything.
-- **Limits per visitor and hour:** 5 new wallets, 20 notes and 60 purchases. For everyone together it is 300, 500 and 1,000. They protect the wallet that pays the network fees.
+- **Limits per visitor and hour:** 10 new wallets, 20 notes and 60 purchases. For everyone together it is 300, 500 and 1,000. They protect the wallet that pays the network fees.
 
 ### Taking a note down
 

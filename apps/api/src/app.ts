@@ -34,7 +34,7 @@ export function createApp({ db, config, store, relayer, whisper, push }: Service
   // Each of these costs the relayer real network fees, so there is also a limit for everyone.
   const costly = (name: string, max: number, totalMax: number) =>
     limitRequests({ max, windowMs: HOUR, totalMax, saved: { db, name, key: config.adminKey } });
-  app.on("POST", "/api/wallets", costly("wallets", 5, 300));
+  app.on("POST", "/api/wallets", costly("wallets", 10, 300));
   app.on("POST", "/api/whisper/secrets", costly("secrets", 20, 500));
   app.on("POST", "/api/whisper/asks", costly("asks", 60, 1000));
   app.on(["POST", "DELETE"], "/api/whisper/pushes", costly("pushes", 60, 1000));

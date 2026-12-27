@@ -77,9 +77,9 @@ describe("opening a wallet", () => {
     }
   });
 
-  it("lets one caller try five times an hour", async () => {
+  it("lets one caller try ten times an hour", async () => {
     const { open } = start();
-    for (let attempt = 0; attempt < 5; attempt++) expect((await open({})).status).toBe(400);
+    for (let attempt = 0; attempt < 10; attempt++) expect((await open({})).status).toBe(400);
     expect((await open(signed(null))).status).toBe(429);
   });
 
