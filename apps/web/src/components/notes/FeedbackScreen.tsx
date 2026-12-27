@@ -17,21 +17,21 @@ export function FeedbackScreen() {
       <Ease view={send.isSuccess ? "sent" : "form"} hasMovingHeight>
         {send.isSuccess ? (
           <div aria-live="polite">
-            <h1>Thank you for writing.</h1>
+            <h1>Thanks. My lips are sealed.</h1>
             <a href="#/" className="pill">
               Back to sealed
             </a>
           </div>
         ) : (
           <>
-            <h1>Write to syntaxval.</h1>
+            <h1>Psst. What do you really think?</h1>
             <form onSubmit={submit}>
               <label>
                 Your message
                 <textarea
                   required
                   maxLength={MESSAGE_LIMITS.textChars}
-                  placeholder="What do you think of it?"
+                  placeholder="Be honest. I can take it."
                   value={text}
                   onChange={(event) => setText(event.target.value)}
                 />
