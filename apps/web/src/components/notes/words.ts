@@ -26,5 +26,5 @@ export const add = (...units: string[]) =>
 /** What a fee is for. The first payment also covers the opening of the wallet. */
 export function feeParts(fee: string, opening: string, what: string) {
   const own = `${usd(String(BigInt(fee) - BigInt(opening)))} for ${what}`;
-  return opening === "0" ? own : `${own}, ${usd(opening)} for your new wallet`;
+  return opening === "0" ? own : `${own}, ${usd(opening)} for your new account`;
 }

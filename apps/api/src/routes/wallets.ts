@@ -59,7 +59,7 @@ export function createWalletsRouter(store: Store, relayer: Relayer) {
       // The same request again, because the first answer got lost.
       return existing.signature === record.signature
         ? c.json({ address: existing.address }, 201)
-        : c.json({ error: "These 12 words already have a wallet" }, 409);
+        : c.json({ error: "These 12 words already have an account" }, 409);
     }
     const address = await relayer.openWallet(record);
     await store.saveWallet(address, record);
@@ -70,13 +70,13 @@ export function createWalletsRouter(store: Store, relayer: Relayer) {
     const wallet = await store.findWallet(c.req.param("key"));
     return wallet
       ? c.json(wallet)
-      : c.json({ error: "There is no wallet for these 12 words" }, 404);
+      : c.json({ error: "There is no account for these 12 words" }, 404);
   });
 
   router.get("/:address/balance", async (c) => {
     const address = c.req.param("address");
     if (!StrKey.isValidContract(address) && !StrKey.isValidEd25519PublicKey(address)) {
-      return c.json({ error: "This isn't a wallet" }, 400);
+      return c.json({ error: "This isn't an account" }, 400);
     }
     return c.json({ balanceUsdc: await relayer.balance(address) });
   });
@@ -89,7 +89,7 @@ export function createWalletsRouter(store: Store, relayer: Relayer) {
     // Someone who tries again after a lost answer should hear that it worked.
     if (!noticeKey) return c.json({ deleted: true });
     if (typeof signature !== "string" || !isDeletionSignedBy(noticeKey, address, signature)) {
-      return c.json({ error: "Only the owner of a wallet can delete it" }, 403);
+      return c.json({ error: "Only the owner of an account can delete it" }, 403);
     }
     await store.deleteWallet(address);
     return c.json({ deleted: true });

@@ -5,7 +5,7 @@ import { useAnswers } from "../../lib/use-answers.js";
 import { fetchBalance } from "../../lib/wallet-api.js";
 import { createPerson, forgetOldWallets, savedWallet } from "../../lib/whisper-wallet.js";
 import { forgetPhotos } from "../../notes/photos.js";
-import { ContactScreen } from "./ContactScreen.js";
+import { FeedbackScreen } from "./FeedbackScreen.js";
 import { FoldScreen } from "./FoldScreen.js";
 import { InkMark } from "./InkMark.js";
 import { NoteGrid } from "./NoteGrid.js";
@@ -211,8 +211,8 @@ export default function NotesApp() {
               error={own.error}
               onNeedWallet={() => setNeed({ purpose: null, agreed: null })}
             />
-          ) : route.name === "contact" ? (
-            <ContactScreen />
+          ) : route.name === "feedback" ? (
+            <FeedbackScreen />
           ) : route.name === "you" ? (
             <YouScreen
               wallet={wallet}
@@ -236,8 +236,18 @@ export default function NotesApp() {
             />
           )}
           <footer>
-            <a href="#/contact" aria-current={route.name === "contact" ? "page" : undefined}>
-              Contact
+            <p>
+              Made with{" "}
+              <span role="img" aria-label="love">
+                ♥︎
+              </span>{" "}
+              by{" "}
+              <a href="https://github.com/syntaxval" target="_blank" rel="noreferrer">
+                syntaxval
+              </a>
+            </p>
+            <a href="#/feedback" aria-current={route.name === "feedback" ? "page" : undefined}>
+              Feedback
             </a>
           </footer>
         </>
@@ -262,8 +272,8 @@ function Wall({
       <header className="head">
         <h1>Secrets, passed on by the people who know them.</h1>
         <p>
-          Pay a little and someone who knows hands you the note. Nobody else can open it, and that
-          includes us. For now, all money here is test money.
+          Pay a little and someone who knows hands you the note. Nobody else can open it, not even
+          the person who made this site. For now, all money here is test money.
         </p>
         {error && <p role="alert">{error.message}</p>}
         {secrets?.length === 0 && <p>There is nothing new to read right now. Share one.</p>}

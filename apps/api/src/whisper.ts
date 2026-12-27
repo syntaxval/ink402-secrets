@@ -153,7 +153,7 @@ const REASONS: Record<"seal" | "ask" | "tell", Record<string, string>> = {
   tell: {
     "8": "This buyer isn't waiting any more",
     "9": "The time for this answer is over",
-    "11": "This wallet doesn't know the secret",
+    "11": "This account doesn't know the secret",
     "12": "The key is wrong",
   },
 };
@@ -223,7 +223,7 @@ export class WhisperService {
       .select({ address: wallets.address })
       .from(wallets)
       .where(eq(wallets.address, who));
-    if (!known) throw new WhisperRequestError("There is no such wallet");
+    if (!known) throw new WhisperRequestError("There is no such account");
     const fees = await this.fees(who);
     if (request.helper !== fees.helper || request.fee < BigInt(fees[action])) {
       throw new WhisperRequestError("The price has changed. Reload the page and try again.");

@@ -1,11 +1,10 @@
 import { MESSAGE_LIMITS } from "@ink402/shared";
 import { useMutation } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { sendMessage } from "../../lib/messages.js";
+import { sendMessage } from "../../lib/wallet-api.js";
 import { Ease } from "./Ease.js";
 
-/** Write to the people who run this site. */
-export function ContactScreen() {
+export function FeedbackScreen() {
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState("");
   const send = useMutation({ mutationFn: () => sendMessage({ text, replyTo }) });
@@ -18,30 +17,30 @@ export function ContactScreen() {
       <Ease view={send.isSuccess ? "sent" : "form"} hasMovingHeight>
         {send.isSuccess ? (
           <div aria-live="polite">
-            <h1>Thank you. We got it.</h1>
+            <h1>Thank you for writing.</h1>
             <a href="#/" className="pill">
               Back to sealed
             </a>
           </div>
         ) : (
           <>
-            <h1>Write to us.</h1>
+            <h1>Write to syntaxval.</h1>
             <form onSubmit={submit}>
               <label>
                 Your message
                 <textarea
                   required
                   maxLength={MESSAGE_LIMITS.textChars}
-                  placeholder="What’s on your mind?"
+                  placeholder="What do you think of it?"
                   value={text}
                   onChange={(event) => setText(event.target.value)}
                 />
               </label>
               <label>
-                Where we can answer you, if you want us to
+                An email address, if you’d like an answer
                 <input
                   maxLength={MESSAGE_LIMITS.replyToChars}
-                  placeholder="An email address, for example"
+                  placeholder="Optional"
                   autoComplete="email"
                   value={replyTo}
                   onChange={(event) => setReplyTo(event.target.value)}
@@ -54,11 +53,6 @@ export function ContactScreen() {
                 {send.error && <span role="alert">{send.error.message}</span>}
               </div>
             </form>
-            <p>
-              Is something wrong with a note? Open it and choose “Report”. We delete messages after{" "}
-              {MESSAGE_LIMITS.keptDays} days. Never send us your 12 words, and nobody from here will
-              ask for them.
-            </p>
           </>
         )}
       </Ease>

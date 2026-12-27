@@ -157,7 +157,7 @@ What the operator still pays:
 - **Buyers can still leak.** Anyone who paid can retype a secret.
 - **An author can seal nonsense.** The lock proves that the key fits, not that the secret is true or worth it.
 - **You still have to trust the website's code.** The server can't read secrets, but it sends the page that can. A dishonest server could send a changed page that copies the text. The code is public, so the answer is to publish a fingerprint of each release that anyone can compare. Someone who runs their own copy of the code doesn't have this problem.
-- **The operator can't check what is posted.** A buyer can report a secret and choose to send its key along. The operator can then read the real text and hide the secret with one command. Whether that is enough for a public launch is a question for a lawyer.
+- **The operator can't check what is posted.** The operator only sees the titles, and can hide a secret with one command.
 - **Losing the 12 words can lose everything.** If someone loses the words and also clears their browser, their secrets are gone. If they had no passkey, the money is gone too.
 - **The wall only shows the 100 newest secrets.** "Opened" shows everything a wallet wrote or bought, up to 500 of each. That list comes from the server, so a dishonest one could leave some out.
 - **Purchases stay public.** Stellar shows which wallet bought which secret, and who passed it on.

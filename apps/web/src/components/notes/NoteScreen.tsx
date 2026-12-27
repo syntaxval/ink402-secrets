@@ -5,7 +5,6 @@ import { lookOf } from "../../notes/designs.js";
 import type { Director } from "../../notes/director.js";
 import { loadHands } from "../../notes/sheet.js";
 import { InkMark } from "./InkMark.js";
-import { ReportNote } from "./ReportNote.js";
 import { StageScreen, useClearedTable } from "./stage.js";
 import { useFees, useGoOn, type WalletNeed } from "./use-fees.js";
 import { add, feeParts, howManyKnow, markSeedOf, place, usd } from "./words.js";
@@ -143,7 +142,6 @@ export function NoteScreen({
       <StageScreen
         {...shared}
         title={secret.title}
-        corner={number > 0 && <ReportNote secret={secret} reader={person} />}
         middleView={plainText ? "plain" : ""}
         middle={plainText || <p className="only-read-aloud">{play.isOpen && text.data}</p>}
         onNoteClick={isPlain || hasNo3d ? undefined : play.turn}
@@ -177,7 +175,7 @@ export function NoteScreen({
   if (state === "elsewhere") {
     return (
       <StageScreen {...shared} title={secret.title} error={error}>
-        This wallet knows this secret, but it was opened with other words.
+        You know this secret, but it was opened with other words.
       </StageScreen>
     );
   }
@@ -197,7 +195,6 @@ export function NoteScreen({
     <StageScreen
       {...shared}
       title={secret.title}
-      corner={<ReportNote secret={secret} reader={null} />}
       error={error}
       isReady={error !== null || (state === "new" && fees.data !== undefined)}
       note={

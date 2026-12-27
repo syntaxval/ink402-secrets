@@ -94,7 +94,7 @@ export const requestCounts = sqliteTable("request_counts", {
   resetsAt: integer("resets_at").notNull(),
 });
 
-/** What visitors write to the operator. A report also names a secret. */
+/** Feedback from visitors. */
 export const messages = sqliteTable(
   "messages",
   {
@@ -102,10 +102,6 @@ export const messages = sqliteTable(
     text: text("text").notNull(),
     /** Whatever the writer left for an answer. */
     replyTo: text("reply_to"),
-    secretId: text("secret_id"),
-    reason: text("reason"),
-    /** Opens the secret. Only there if a reader chose to show it to the operator. */
-    key: text("key"),
     createdAt: createdAt(),
   },
   (table) => [index("messages_created_idx").on(table.createdAt)],

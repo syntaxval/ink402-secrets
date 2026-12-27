@@ -32,9 +32,17 @@ export async function deleteOnServer(address: string, signature: string) {
   });
 }
 
-export async function call<T>(path: string, init?: RequestInit): Promise<T> {
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   const body = (await response.json().catch(() => ({}))) as T & { error?: string };
   if (!response.ok) throw new Error(body.error ?? `The server didn't answer (${response.status})`);
   return body;
 }
+
+/** Feedback for the person who made this site. */
+export const sendMessage = (message: { text: string; replyTo: string }) =>
+  call("/api/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(message),
+  });

@@ -33,7 +33,7 @@ export function OpenedScreen({
         )}
         {!person && (
           <button type="button" className="pill" onClick={onNeedWallet}>
-            Open a wallet
+            Create account
           </button>
         )}
       </header>

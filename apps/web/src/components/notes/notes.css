@@ -42,7 +42,7 @@
   letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
 
-  :is(button, select, input[type="checkbox"], input[type="radio"]) {
+  :is(button, select, input[type="checkbox"]) {
     cursor: pointer;
   }
   :is(button, select, input):disabled {
@@ -188,14 +188,24 @@
     /* At the bottom of the window when a page is short. */
     position: sticky;
     top: 100vh;
+    display: flex;
+    justify-content: space-between;
+    gap: 20px;
     padding: 30px var(--side) 34px;
+    color: var(--soft);
     font-size: 15px;
   }
-  footer a {
-    color: var(--soft);
+  footer span {
+    color: #d3382c;
+  }
+  footer p a {
+    color: var(--ink);
+    font-weight: 500;
   }
   footer a:is(:hover, [aria-current]) {
     color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 
   .stuck {
@@ -473,20 +483,6 @@
   .on-dark .back {
     background: rgb(255 255 255 / 0.17);
   }
-  .corner {
-    position: absolute;
-    top: 24px;
-    right: 24px;
-    z-index: 2;
-    height: 44px;
-    padding: 0 16px;
-    font-size: 15px;
-    opacity: 0.75;
-    transition: opacity 0.3s ease-in-out;
-  }
-  .corner:is(:hover, :focus-visible) {
-    opacity: 1;
-  }
   .back path {
     fill: none;
     stroke: currentColor;
@@ -694,12 +690,6 @@
     color: #86868b;
     opacity: 1;
   }
-  .write p {
-    max-width: 34em;
-    margin-top: 44px;
-    color: var(--soft);
-    font-size: 15px;
-  }
   .count {
     justify-self: end;
     min-height: 1.4em;
@@ -764,13 +754,6 @@
     flex-direction: column;
     align-items: stretch;
     gap: 18px;
-  }
-  dialog fieldset {
-    display: grid;
-    gap: 12px;
-  }
-  .on-dark dialog :focus-visible {
-    outline-color: #2b48cf;
   }
   dialog textarea {
     resize: none;
@@ -911,10 +894,6 @@
     .back {
       top: 16px;
       left: 18px;
-    }
-    .corner {
-      top: 16px;
-      right: 8px;
     }
     .bar-row {
       flex-direction: column;

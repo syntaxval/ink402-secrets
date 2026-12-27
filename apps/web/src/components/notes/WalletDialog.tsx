@@ -116,10 +116,10 @@ function Create({
   });
   const form = (
     <>
-      <h2 id="wallet-title">Your wallet is these 12 words</h2>
+      <h2 id="wallet-title">These 12 words are your account</h2>
       <p>
-        They bring back your money and your notes on any device. You only see them now, and nobody
-        can replace them. Whoever has them has everything.
+        There’s no email and no password. The words bring back your money and your notes on any
+        device. You only see them now, and nobody can replace them. Whoever has them has everything.
       </p>
       <p className="words">
         {phrase.split(" ").map((word, i) => (
@@ -150,10 +150,10 @@ function Create({
           checked={withPasskey}
           onChange={(event) => setWithPasskey(event.target.checked)}
         />
-        Also ask for Touch ID or my PIN before each payment
+        Use Touch ID or PIN to approve each payment
       </label>
       <button type="button" className="pill" disabled={!isSaved} onClick={() => create.mutate()}>
-        {purpose ? `Open my wallet and ${purpose}` : "Open my wallet"}
+        {purpose ? `Create my account and ${purpose}` : "Create my account"}
       </button>
       {create.error && <p role="alert">{create.error.message}</p>}
       <button type="button" className="link" onClick={onRestore}>
@@ -168,7 +168,7 @@ function Create({
     <Ease view={opened || create.isPending ? "ink" : "form"} hasMovingHeight className="step">
       {opened ? (
         <Inky
-          title="Your wallet is open"
+          title="Your account is ready"
           text={`This ink mark is yours. People see it when you pass a note on.${
             purpose ? ` Next, you ${purpose}.` : ""
           }`}
@@ -185,7 +185,7 @@ function Create({
           )}
         </Inky>
       ) : create.isPending ? (
-        <Inky title="Opening your wallet" text={STEPS[step]} />
+        <Inky title="Creating your account" text={STEPS[step]} />
       ) : (
         form
       )}
@@ -207,7 +207,7 @@ function Restore({ onWallet, onBusy, onBack, onClose }: StepProps & { onBack: ()
   };
   const form = (
     <form onSubmit={submit}>
-      <h2 id="wallet-title">Bring back your wallet</h2>
+      <h2 id="wallet-title">Bring back your account</h2>
       <p>The words stay in this browser. The server never gets them.</p>
       <textarea
         aria-label="Your 12 words"
@@ -226,7 +226,7 @@ function Restore({ onWallet, onBusy, onBack, onClose }: StepProps & { onBack: ()
       </button>
       {restore.error && <p role="alert">{restore.error.message}</p>}
       <button type="button" className="link" onClick={onBack}>
-        Open a new wallet instead
+        Create a new account instead
       </button>
       <button type="button" className="link" onClick={onClose}>
         Not now
@@ -236,7 +236,7 @@ function Restore({ onWallet, onBusy, onBack, onClose }: StepProps & { onBack: ()
   return (
     <Ease view={restore.isPending ? "ink" : "form"} hasMovingHeight className="step">
       {restore.isPending ? (
-        <Inky title="Looking for your wallet" text="This takes a few seconds." />
+        <Inky title="Looking for your account" text="This takes a few seconds." />
       ) : (
         form
       )}

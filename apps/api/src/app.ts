@@ -58,7 +58,7 @@ export function createApp({ db, config, store, relayer, whisper, push, inbox }: 
     if (err instanceof HTTPException) return err.getResponse();
     console.error("[ink402] Request failed:", err);
     // The real message can contain database or network details.
-    return c.json({ error: "Something went wrong on our side. Please try again." }, 500);
+    return c.json({ error: "Something went wrong. Please try again." }, 500);
   });
 
   return app;

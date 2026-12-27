@@ -145,10 +145,10 @@ export function walletOnChain(keys: WalletKeys): xdr.ScVal {
  */
 export async function checkWallet(address: string, keys: WalletKeys, rpcUrl = PUBLIC_RPC_URL) {
   if (!StrKey.isValidContract(address))
-    throw new Error("The server named something else than a wallet");
+    throw new Error("The server named something else than an account");
   const found = await readWallet(new rpc.Server(rpcUrl), address);
   if (found !== walletOnChain(keys).toXDR("base64")) {
-    throw new Error("Don't use this wallet. It isn't only yours, so the server may be cheating.");
+    throw new Error("Don't use this account. It isn't only yours, so the server may be cheating.");
   }
 }
 
@@ -163,7 +163,7 @@ async function readWallet(server: rpc.Server, address: string): Promise<string> 
       return val.contractData.val.toXDR("base64");
     } catch (cause) {
       if (attempt === ATTEMPTS) {
-        throw new Error("Couldn't check your wallet. Please try again.", { cause });
+        throw new Error("Couldn't check your account. Please try again.", { cause });
       }
       await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_MS));
     }
@@ -204,7 +204,7 @@ export async function findWallet(words: Keypair, apiUrl = ""): Promise<string> {
   );
   if (record.words !== mine || !isSignedByOwner(record)) {
     throw new Error(
-      "The server named a wallet that your words didn't open, so it may be cheating.",
+      "The server named an account that your words didn't open, so it may be cheating.",
     );
   }
   await checkWallet(address, record);

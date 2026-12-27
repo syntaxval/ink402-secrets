@@ -205,11 +205,6 @@ export class Person {
     return openText(id, known.key, known.box);
   }
 
-  /** Opens a secret for whoever gets it. For reports, because the operator can't open anything. */
-  async keyOf(id: string): Promise<string | null> {
-    return (await this.memory()).known[id]?.key ?? null;
-  }
-
   /** Answer everyone who is waiting for a secret this device knows. */
   async answerWaiting(): Promise<Array<WaitingBuyer & { error?: string }>> {
     const { known, handed } = await this.memory();
@@ -264,7 +259,7 @@ export class Person {
   async answerFor({ id, buyer, contractId }: Ask): Promise<boolean> {
     if (await new WhisperContract(contractId).knower(id, buyer)) return false;
     const { state } = await this.progress(id, contractId);
-    if (state !== "known") throw new Error("This wallet doesn't know the secret");
+    if (state !== "known") throw new Error("This account doesn't know the secret");
     await this.answer(id, buyer);
     return true;
   }

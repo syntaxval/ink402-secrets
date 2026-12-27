@@ -31,11 +31,11 @@ export function YouScreen({
         <h1>{isDeleted ? "You’re gone." : "You"}</h1>
         <p>
           {isDeleted
-            ? "Your account is deleted. Nobody can bring it back, and that includes us."
-            : "You don’t have a wallet in this browser yet. It takes 12 words and a few seconds."}
+            ? "Your account is deleted. Nobody can bring it back."
+            : "You don’t have an account in this browser yet. It takes 12 words and a few seconds."}
         </p>
         <button type="button" className="pill" onClick={onNeedWallet}>
-          {isDeleted ? "Start over" : "Open a wallet"}
+          {isDeleted ? "Start over" : "Create account"}
         </button>
       </main>
     );
@@ -48,7 +48,7 @@ export function YouScreen({
         Nobody knows your name here. On the notes you write or buy, people only see this ink mark.
       </p>
       <dl>
-        <Setting title="Money">
+        <Setting title="Wallet">
           <p>{balance === undefined ? "Counting" : `$${balance}, all of it test money for now`}</p>
         </Setting>
         <Setting title="Notifications">
@@ -58,7 +58,7 @@ export function YouScreen({
           <p>
             {wallet.signer.kind === "passkey"
               ? "Your device asks before each payment."
-              : "Not asked for in this browser. You can only choose it when you open a new wallet."}
+              : "Not asked for in this browser. You can only choose it when you create an account."}
           </p>
         </Setting>
         <Setting title="This browser">
@@ -128,11 +128,12 @@ function RemoveWallet({ wallet, onRemoved }: { wallet: WhisperWallet; onRemoved:
       {isAsking ? (
         <>
           <p>
-            Do you have your 12 words? Without them, you lose this wallet, its money and its notes.
+            Do you have your 12 words? Without them, you can’t get back in, and you lose your money
+            and your notes.
           </p>
           <div className="buttons">
             <button type="button" className="pill" onClick={() => setIsAsking(false)}>
-              Keep it
+              Stay signed in
             </button>
             <button
               type="button"
@@ -140,14 +141,14 @@ function RemoveWallet({ wallet, onRemoved }: { wallet: WhisperWallet; onRemoved:
               disabled={remove.isPending}
               onClick={() => remove.mutate()}
             >
-              I have them, remove it
+              I have them, sign out
             </button>
           </div>
           {remove.error && <p role="alert">{remove.error.message}</p>}
         </>
       ) : (
         <button type="button" className="link" onClick={() => setIsAsking(true)}>
-          Remove your wallet from it
+          Sign out
         </button>
       )}
     </Ease>

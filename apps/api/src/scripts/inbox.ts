@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { REPORT_REASONS, type ReportReason } from "@ink402/shared";
-import { openText } from "@ink402/whisper";
 import type { Inbox } from "../inbox.js";
 
 /**
@@ -37,29 +35,16 @@ const safe = (text: string) =>
 
 type Entry = ReturnType<Inbox["list"]>[number];
 
-async function describe({ message, secret }: Entry): Promise<string> {
-  const { secretId, reason, key } = message;
-  const lines = [`#${message.id}, ${new Date(message.createdAt).toLocaleString()}`];
-  if (secretId) {
-    lines.push(`  Report: ${REPORT_REASONS[reason as ReportReason]}`);
-    lines.push(`  Note: ${secret ? safe(secret.title) : "deleted since"}`);
-    if (secret?.withdrawn) lines.push("  It is already off the wall.");
-    if (secret && key) {
-      // Only the right key opens it, so nobody can make up what a note says.
-      const text = await openText(secretId, key, secret.box).catch(() => null);
-      lines.push(text === null ? "  The key they sent is wrong." : `  It says: ${safe(text)}`);
-    }
-    lines.push(`  Note ID: ${secretId}`);
-  }
-  if (message.text) lines.push(`  They wrote: ${safe(message.text)}`);
-  if (message.replyTo) lines.push(`  Answer to: ${safe(message.replyTo)}`);
+function describe({ id, text, replyTo, createdAt }: Entry): string {
+  const lines = [`#${id}, ${new Date(createdAt).toLocaleString()}`, `    ${safe(text)}`];
+  if (replyTo) lines.push(`  Answer to: ${safe(replyTo)}`);
   return lines.join("\n");
 }
 
 if (!command) {
   const { messages } = await call<{ messages: Entry[] }>("GET", "/api/messages");
   if (messages.length === 0) console.log("Nothing new.");
-  for (const entry of messages) console.log(`${await describe(entry)}\n`);
+  for (const entry of messages) console.log(`${describe(entry)}\n`);
 } else if (command === "delete" && /^\d+$/.test(id ?? "")) {
   const { deleted } = await call<{ deleted: boolean }>("DELETE", `/api/messages/${id}`);
   console.log(deleted ? "Deleted." : "There is no such message.");

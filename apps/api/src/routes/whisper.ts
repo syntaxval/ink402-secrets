@@ -43,7 +43,7 @@ async function readLook(c: Context): Promise<{ design: string; seed: number } | 
 }
 
 function requireAddress(value: string) {
-  if (!ADDRESS.test(value)) throw new WhisperRequestError("This isn't a wallet");
+  if (!ADDRESS.test(value)) throw new WhisperRequestError("This isn't an account");
 }
 
 export function createWhisperRouter(
@@ -103,7 +103,7 @@ export function createWhisperRouter(
       throw new WhisperRequestError("This browser's push service isn't supported");
     }
     if (!(await push.save(wallet, address, signature))) {
-      throw new WhisperRequestError("Only the owner of a wallet can turn on its notifications");
+      throw new WhisperRequestError("Only the owner of an account can turn on its notifications");
     }
     return c.json({ saved: true }, 201);
   });
