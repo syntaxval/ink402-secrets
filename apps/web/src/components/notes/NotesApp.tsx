@@ -5,6 +5,7 @@ import { useAnswers } from "../../lib/use-answers.js";
 import { fetchBalance } from "../../lib/wallet-api.js";
 import { createPerson, forgetOldWallets, savedWallet } from "../../lib/whisper-wallet.js";
 import { forgetPhotos } from "../../notes/photos.js";
+import { ContactScreen } from "./ContactScreen.js";
 import { FoldScreen } from "./FoldScreen.js";
 import { InkMark } from "./InkMark.js";
 import { NoteGrid } from "./NoteGrid.js";
@@ -210,6 +211,8 @@ export default function NotesApp() {
               error={own.error}
               onNeedWallet={() => setNeed({ purpose: null, agreed: null })}
             />
+          ) : route.name === "contact" ? (
+            <ContactScreen />
           ) : route.name === "you" ? (
             <YouScreen
               wallet={wallet}
@@ -232,6 +235,11 @@ export default function NotesApp() {
               fee={fees.data?.ask ?? (fees.error ? "0" : undefined)}
             />
           )}
+          <footer>
+            <a href="#/contact" aria-current={route.name === "contact" ? "page" : undefined}>
+              Contact
+            </a>
+          </footer>
         </>
       )}
       {dialog}

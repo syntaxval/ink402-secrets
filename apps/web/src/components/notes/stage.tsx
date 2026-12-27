@@ -100,6 +100,8 @@ interface StageScreenProps {
   middle?: ReactNode;
   /** Another name fades the middle out and in. */
   middleView?: string;
+  /** Something small in the corner opposite the way back. */
+  corner?: ReactNode;
   onBack: () => void;
   onNoteClick?: (() => void) | undefined;
 }
@@ -142,6 +144,7 @@ export function StageScreen(props: StageScreenProps) {
           <path d="M11.5 3.5 6 9l5.5 5.5" />
         </svg>
       </button>
+      {props.corner}
       <Ease view={middleView} className="middle">
         {middle}
       </Ease>

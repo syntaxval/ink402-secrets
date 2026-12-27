@@ -10,6 +10,7 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "set-up": "tsx src/scripts/set-up.ts",
+    "inbox": "tsx src/scripts/inbox.ts",
     "ship": "wrangler deploy"
   },
   "dependencies": {

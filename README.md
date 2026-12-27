@@ -81,15 +81,17 @@ Things to know:
 - **The free plan has daily limits.** It takes 100,000 requests a day from everyone together. An open page with a wallet makes about 700 an hour, so that is about 140 hours of open pages a day. After that the site stops until midnight UTC. It doesn't cost anything.
 - **Limits per visitor and hour:** 10 new wallets, 20 notes and 60 purchases. For everyone together it is 300, 500 and 1,000. They protect the wallet that pays the network fees.
 
-### Taking a note down
+### Messages and reports
 
-This hides a note and stops its sale. People who already bought it keep it. The ID is in the note's address.
+Visitors can write to you on the contact page and report a note. Nothing tells you that something came in, so look regularly.
 
 ```bash
-curl -X DELETE https://your-project.pages.dev/api/whisper/secrets/NOTE_ID -H "Authorization: Bearer $INK402_ADMIN_KEY"
+pnpm --filter @ink402/api inbox production
+pnpm --filter @ink402/api inbox production delete NUMBER
+pnpm --filter @ink402/api inbox production take-down NOTE_ID
 ```
 
-The key is `INK402_ADMIN_KEY` in `~/.ink402-secrets/production.env`.
+You can't open a note yourself. Someone who knows it can show it to you in their report, and then the inbox prints what it says. `take-down` hides a note and stops its sale. People who already bought it keep it. The server deletes messages after 90 days.
 
 ### The server's wallets
 

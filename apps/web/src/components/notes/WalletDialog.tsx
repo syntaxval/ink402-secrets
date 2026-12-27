@@ -9,11 +9,11 @@ import {
 } from "../../lib/whisper-wallet.js";
 import { Ease } from "./Ease.js";
 import { LiveInk } from "./LiveInk.js";
+import { useDialog } from "./use-dialog.js";
 import { markSeedOf } from "./words.js";
 
 /** Long enough to see your own ink mark, before what you wanted to do goes on. */
 const SHOW_MARK_MS = 2_800;
-const CLOSE_MS = 260;
 
 const STEPS: Record<OpeningStep, string> = {
   passkey: "Your device is making a key. Confirm it there.",
@@ -34,16 +34,10 @@ export function WalletDialog({
   onGoOn: () => void;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const { close, ...dialog } = useDialog();
   const [isRestoring, setIsRestoring] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [opened, setOpened] = useState<WhisperWallet | null>(null);
-  const [isClosing, setIsClosing] = useState(false);
-  useEffect(() => dialog.current?.showModal(), []);
-  const close = (then: () => void) => {
-    setIsClosing(true);
-    setTimeout(then, CLOSE_MS);
-  };
   const goOn = useRef(() => {});
   goOn.current = () => close(onGoOn);
   useEffect(() => {
@@ -59,7 +53,7 @@ export function WalletDialog({
   };
   return (
     <dialog
-      ref={dialog}
+      {...dialog}
       aria-labelledby="wallet-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -67,7 +61,6 @@ export function WalletDialog({
         if (!isBusy) close(onClose);
       }}
       onClose={onClose}
-      data-closing={isClosing || undefined}
     >
       <Ease view={isRestoring ? "restore" : "create"} hasMovingHeight className="step">
         {isRestoring ? (

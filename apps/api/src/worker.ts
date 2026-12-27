@@ -5,6 +5,7 @@ import { createApp } from "./app.js";
 import { readConfig } from "./config.js";
 import { openDatabase } from "./db/client.js";
 import migrations from "./db/migrations/migrations.js";
+import { Inbox } from "./inbox.js";
 import { dropFinishedCounts } from "./lib/rate-limit.js";
 import { PushSender } from "./push.js";
 import { Relayer } from "./relayer.js";
@@ -27,6 +28,7 @@ export class Ink402Server extends DurableObject<Env> {
   private readonly whisper: WhisperService;
   private readonly relayer: Relayer;
   private readonly db;
+  private readonly inbox: Inbox;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -36,12 +38,14 @@ export class Ink402Server extends DurableObject<Env> {
     this.relayer = new Relayer(config.relayer);
     const push = new PushSender(this.db, store, config);
     this.whisper = new WhisperService(this.db, this.relayer, push, config);
+    this.inbox = new Inbox(this.db);
     this.app = createApp({
       db: this.db,
       store,
       relayer: this.relayer,
       whisper: this.whisper,
       push,
+      inbox: this.inbox,
       config,
     });
     ctx.blockConcurrencyWhile(() => migrate(this.db, migrations));
@@ -64,6 +68,7 @@ export class Ink402Server extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(Date.now() + CHECK_SOON_MS);
     try {
       dropFinishedCounts(this.db);
+      this.inbox.dropOld();
       const next = await this.whisper.check();
       const soon = Date.now() + CHECK_SOON_MS;
       const later = Date.now() + CHECK_LATER_MS;

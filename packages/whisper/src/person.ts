@@ -205,6 +205,11 @@ export class Person {
     return openText(id, known.key, known.box);
   }
 
+  /** Opens a secret for whoever gets it. For reports, because the operator can't open anything. */
+  async keyOf(id: string): Promise<string | null> {
+    return (await this.memory()).known[id]?.key ?? null;
+  }
+
   /** Answer everyone who is waiting for a secret this device knows. */
   async answerWaiting(): Promise<Array<WaitingBuyer & { error?: string }>> {
     const { known, handed } = await this.memory();
