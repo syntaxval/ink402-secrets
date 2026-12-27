@@ -1,0 +1,45 @@
+biome.json
+  s_18af36afbb9b32::t_9d5fff1d7475fc 10
+docs/design/README.md
+  s_18af36afbb9b32::t_ab783610550c5c 1-28
+docs/design/app-preview.html
+  s_18af36afbb9b32::t_b304bdb7aec2a4 1-4432
+docs/design/app.html
+  s_18af36afbb9b32::t_8aa9518fd5567e 1-49
+docs/design/app.js
+  s_18af36afbb9b32::t_911d783b946d34 1-132
+docs/design/art.js
+  s_18af36afbb9b32::t_da09643bb68e55 1-110
+docs/design/build.mjs
+  s_18af36afbb9b32::t_adb010707dee1f 1-7
+docs/design/designs.js
+  s_18af36afbb9b32::t_c26f79d3f78205 1-173
+docs/design/main.js
+  s_18af36afbb9b32::t_e0d85d10f1f487 1-57
+docs/design/notes-preview.html
+  s_18af36afbb9b32::t_8828213eb3ccd0 1-4410
+docs/design/package.json
+  s_18af36afbb9b32::t_80a49b57be0252 1-6
+docs/design/page.html
+  s_18af36afbb9b32::t_f1e92341210926 1-27
+docs/design/stage.js
+  s_18af36afbb9b32::t_4ed00e9e18949e 1-63
+docs/design/util.js
+  s_18af36afbb9b32::t_7e6af11a4aa026 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7005dcdab61dc4285711d111ccf3cff296016d73",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
