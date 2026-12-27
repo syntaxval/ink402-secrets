@@ -1,0 +1,19 @@
+apps/web/src/components/notes/FeedbackScreen.tsx
+  s_94521957f6be9f::t_c91a8c6559d7ca 20,27,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "70776eafd0d38d9aad7e5c10291eff1b61a7977e",
+  "prompts": {},
+  "sessions": {
+    "s_94521957f6be9f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_94521957f6be9f",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
