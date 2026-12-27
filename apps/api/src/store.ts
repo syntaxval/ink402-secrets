@@ -1,7 +1,13 @@
 import type { WalletRecord } from "@ink402/whisper";
-import { eq } from "drizzle-orm";
+import { and, eq, notExists } from "drizzle-orm";
 import { createDbClient, type Ink402Db } from "./db/client.js";
-import { systemAccounts, wallets } from "./db/schema.js";
+import {
+  systemAccounts,
+  wallets,
+  whisperAsks,
+  whisperPushes,
+  whisperSecrets,
+} from "./db/schema.js";
 import { KeyVault } from "./lib/key-vault.js";
 
 /** The server's own wallets, and the addresses of its contracts. */
@@ -66,6 +72,23 @@ export class Store {
       .from(wallets)
       .where(eq(wallets.address, address));
     return row?.noticeKey ?? null;
+  }
+
+  /**
+   * Forget a wallet, its browsers and its secrets. Secrets that someone paid for are only taken off
+   * the wall, because their buyers still read them and may still get their money back.
+   */
+  async deleteWallet(address: string) {
+    await this.db.transaction(async (tx) => {
+      const mine = eq(whisperSecrets.author, address);
+      // A buyer who comes at this moment waits for the lock, and then finds no secret to pay for.
+      await tx.select({ id: whisperSecrets.id }).from(whisperSecrets).where(mine).for("update");
+      const asks = tx.select().from(whisperAsks).where(eq(whisperAsks.secretId, whisperSecrets.id));
+      await tx.delete(whisperSecrets).where(and(mine, notExists(asks)));
+      await tx.update(whisperSecrets).set({ withdrawn: true }).where(mine);
+      await tx.delete(whisperPushes).where(eq(whisperPushes.wallet, address));
+      await tx.delete(wallets).where(eq(wallets.address, address));
+    });
   }
 
   /** Opened on first use, because most commands never touch a wallet key. */

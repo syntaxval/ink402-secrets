@@ -27,7 +27,7 @@ export interface WalletKeys {
 
 /** What the server saves about a wallet, signed with the key from the 12 words. */
 export interface WalletRecord extends WalletKeys {
-  /** Signs which browsers may be woken. 32 bytes in hex. */
+  /** Signs which browsers may be woken, and the end of the account. 32 bytes in hex. */
   noticeKey: string;
   /** In base64. */
   signature: string;
@@ -68,6 +68,20 @@ export async function signNotice(master: string, notice: Notice): Promise<string
 
 export function isNoticeSignedBy(noticeKey: string, notice: Notice, signature: string): boolean {
   return isSignedBy(noticeKey, noticeStatement(notice), signature);
+}
+
+function deletionStatement(wallet: string): Buffer {
+  return Buffer.from(JSON.stringify(["ink402 delete v1", wallet]));
+}
+
+/** Asks the server to forget this wallet. */
+export async function signDeletion(master: string, wallet: string): Promise<string> {
+  const signature = (await noticeKeypair(master)).sign(deletionStatement(wallet));
+  return Buffer.from(signature).toString("base64");
+}
+
+export function isDeletionSignedBy(noticeKey: string, wallet: string, signature: string): boolean {
+  return isSignedBy(noticeKey, deletionStatement(wallet), signature);
 }
 
 function isSignedBy(publicKeyHex: string, statement: Buffer, signature: string): boolean {

@@ -1,7 +1,7 @@
 import type { Person } from "@ink402/whisper";
 import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { removeWallet, type WhisperWallet } from "../../lib/whisper-wallet.js";
+import { deleteAccount, removeWallet, type WhisperWallet } from "../../lib/whisper-wallet.js";
 import { Ease } from "./Ease.js";
 import { InkMark } from "./InkMark.js";
 import { LiveInk } from "./LiveInk.js";
@@ -23,19 +23,25 @@ export function YouScreen({
   onNeedWallet: () => void;
   onRemoved: () => void;
 }) {
+  const [isDeleted, setIsDeleted] = useState(false);
+  const [isLeaving, setIsLeaving] = useState(false);
   if (!wallet || !person) {
     return (
       <main className="you">
-        <h1>You</h1>
-        <p>You don’t have a wallet in this browser yet. It takes 12 words and a few seconds.</p>
+        <h1>{isDeleted ? "You’re gone." : "You"}</h1>
+        <p>
+          {isDeleted
+            ? "Your account is deleted. Nobody can bring it back, and that includes us."
+            : "You don’t have a wallet in this browser yet. It takes 12 words and a few seconds."}
+        </p>
         <button type="button" className="pill" onClick={onNeedWallet}>
-          Open a wallet
+          {isDeleted ? "Start over" : "Open a wallet"}
         </button>
       </main>
     );
   }
   return (
-    <main className="you">
+    <main className="you" data-leaving={isLeaving || undefined}>
       <InkMark seed={markSeedOf(wallet.address)} />
       <h1>You</h1>
       <p>
@@ -57,6 +63,18 @@ export function YouScreen({
         </Setting>
         <Setting title="This browser">
           <RemoveWallet wallet={wallet} onRemoved={onRemoved} />
+        </Setting>
+        <Setting title="Your account">
+          <DeleteAccount
+            wallet={wallet}
+            balance={balance}
+            onLeaving={setIsLeaving}
+            onDeleted={() => {
+              setIsLeaving(false);
+              setIsDeleted(true);
+              onRemoved();
+            }}
+          />
         </Setting>
       </dl>
     </main>
@@ -130,6 +148,78 @@ function RemoveWallet({ wallet, onRemoved }: { wallet: WhisperWallet; onRemoved:
       ) : (
         <button type="button" className="link" onClick={() => setIsAsking(true)}>
           Remove your wallet from it
+        </button>
+      )}
+    </Ease>
+  );
+}
+
+/** How long the ink mark takes to fade. The same as in `notes.css`. */
+const FADE_MS = 1600;
+
+function DeleteAccount({
+  wallet,
+  balance,
+  onLeaving,
+  onDeleted,
+}: {
+  wallet: WhisperWallet;
+  balance: string | undefined;
+  onLeaving: (isLeaving: boolean) => void;
+  onDeleted: () => void;
+}) {
+  const [isAsking, setIsAsking] = useState(false);
+  const leave = useMutation({
+    mutationFn: async () => {
+      onLeaving(true);
+      const fade = new Promise((resolve) => setTimeout(resolve, FADE_MS));
+      await deleteAccount(wallet);
+      await fade;
+    },
+    onSuccess: onDeleted,
+    onError: () => onLeaving(false),
+  });
+  const hasMoney = balance === undefined || Number(balance) > 0;
+  return (
+    <Ease view={isAsking ? "asking" : ""} hasMovingHeight className="setting">
+      {isAsking ? (
+        <>
+          <p>This can’t be undone, and your 12 words won’t bring it back.</p>
+          <ul>
+            {hasMoney && (
+              <li>
+                You lose {balance === undefined ? "the money" : `the $${balance}`} in your wallet.
+                It’s only test money.
+              </li>
+            )}
+            <li>Your notes that nobody bought are deleted.</li>
+            <li>The others stay with the people who bought them. Nobody new can buy them.</li>
+            <li>You can’t read the notes you bought any more.</li>
+            <li>Past payments can’t be erased. They never had your name.</li>
+          </ul>
+          <div className="buttons">
+            <button
+              type="button"
+              className="pill"
+              disabled={leave.isPending}
+              onClick={() => setIsAsking(false)}
+            >
+              Keep my account
+            </button>
+            <button
+              type="button"
+              className="link"
+              disabled={leave.isPending}
+              onClick={() => leave.mutate()}
+            >
+              {leave.isPending ? "Deleting" : "Delete it for good"}
+            </button>
+          </div>
+          {leave.error && <p role="alert">{leave.error.message}</p>}
+        </>
+      ) : (
+        <button type="button" className="link" onClick={() => setIsAsking(true)}>
+          Delete your account
         </button>
       )}
     </Ease>

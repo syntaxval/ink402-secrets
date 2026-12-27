@@ -1,8 +1,8 @@
 import { signWithPasskey } from "@ink402/signers";
-import { findWallet, openWallet, Person, signWithWords } from "@ink402/whisper";
+import { findWallet, openWallet, Person, signDeletion, signWithWords } from "@ink402/whisper";
 import { Keypair } from "@stellar/stellar-sdk";
 import { deriveKeypairFromRecoveryPhrase, deriveSecretsKey } from "./recovery-phrase.js";
-import { createWalletPasskey } from "./wallet-api.js";
+import { createWalletPasskey, deleteOnServer } from "./wallet-api.js";
 import { turnPushOff } from "./whisper-push.js";
 import { whisperStorage } from "./whisper-storage.js";
 
@@ -30,6 +30,13 @@ export async function removeWallet(wallet: WhisperWallet) {
   const { storageKey } = createPerson(wallet);
   await whisperStorage.remove(storageKey);
   window.localStorage.removeItem(STORAGE_KEY);
+}
+
+/** The server forgets the wallet first. If that fails, this browser still has everything. */
+export async function deleteAccount(wallet: WhisperWallet) {
+  const { address, master } = wallet;
+  await deleteOnServer(address, await signDeletion(master, address));
+  await removeWallet(wallet);
 }
 
 export type OpeningStep = "passkey" | "opening" | "checking";

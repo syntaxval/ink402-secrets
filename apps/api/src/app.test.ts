@@ -1,4 +1,4 @@
-import { signNotice } from "@ink402/whisper";
+import { signDeletion, signNotice } from "@ink402/whisper";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { createApp, type Services } from "./app.js";
@@ -12,6 +12,9 @@ const wallet = StrKey.encodeContract(Buffer.alloc(32, 7));
 const owner = Keypair.random();
 const words = Buffer.from(owner.rawPublicKey()).toString("hex");
 const noticeKey = "cd".repeat(32);
+const master = "aa".repeat(32);
+/** The notice key that belongs to `master`. */
+const MASTERS_KEY = "ef55052eeb50e8ec41d9aa3392a39a33b18ec4e50241d3dc7695c0690fd2651a";
 const passkey = { credentialId: "my-key", publicKeyHex: `04${"cd".repeat(64)}` };
 
 function signed(key: typeof passkey | null, by = owner) {
@@ -91,7 +94,6 @@ describe("opening a wallet", () => {
 });
 
 describe("turning on notifications", () => {
-  const master = "aa".repeat(32);
   const browser = {
     wallet,
     endpoint: "https://web.push.apple.com/abc",
@@ -115,11 +117,7 @@ describe("turning on notifications", () => {
     const push = new PushSender(
       { insert, select: () => found } as unknown as Ink402Db,
       {
-        // The key that belongs to `master`.
-        noticeKeyOf: async (address: string) =>
-          address === wallet
-            ? "ef55052eeb50e8ec41d9aa3392a39a33b18ec4e50241d3dc7695c0690fd2651a"
-            : null,
+        noticeKeyOf: async (address: string) => (address === wallet ? MASTERS_KEY : null),
         getSystemAccount: async () => ({
           publicKey: "server",
           secretKey: Keypair.random().secret(),
@@ -161,6 +159,45 @@ describe("turning on notifications", () => {
     const { endpoint, p256dh, auth } = browser;
     const address = { endpoint, keys: { p256dh, auth } };
     expect(sendNotification).toHaveBeenCalledWith(address, '{"isTest":true}', expect.anything());
+  });
+});
+
+describe("deleting an account", () => {
+  async function remove(savedKey: string | null, signature: string) {
+    const deleteWallet = vi.fn(async () => {});
+    const app = createApp({
+      store: { noticeKeyOf: async () => savedKey, deleteWallet },
+      relayer: {},
+      whisper: {},
+      push: {},
+    } as unknown as Services);
+    const response = await app.request(`/api/wallets/${wallet}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signature }),
+    });
+    return { status: response.status, deleteWallet };
+  }
+
+  it("needs the signature of the wallet's owner", async () => {
+    const own = MASTERS_KEY;
+    const good = await remove(own, await signDeletion(master, wallet));
+    expect(good.status).toBe(200);
+    expect(good.deleteWallet).toHaveBeenCalledWith(wallet);
+    const other = StrKey.encodeContract(Buffer.alloc(32, 8));
+    for (const wrong of [
+      "",
+      await signDeletion("bb".repeat(32), wallet),
+      await signDeletion(master, other),
+    ]) {
+      const { status, deleteWallet } = await remove(own, wrong);
+      expect(status).toBe(403);
+      expect(deleteWallet).not.toHaveBeenCalled();
+    }
+  });
+
+  it("can be asked for twice", async () => {
+    expect((await remove(null, await signDeletion(master, wallet))).status).toBe(200);
   });
 });
 

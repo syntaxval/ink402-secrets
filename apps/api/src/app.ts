@@ -30,6 +30,7 @@ export function createApp({ store, relayer, whisper, push }: Services) {
 
   // Each of these costs the relayer real network fees, so there is also a limit for everyone.
   app.on("POST", "/api/wallets", limitRequests({ max: 5, windowMs: HOUR, totalMax: 200 }));
+  app.on("DELETE", "/api/wallets/*", limitRequests({ max: 30, windowMs: MINUTE }));
   app.on("GET", "/api/wallets/by-words/*", limitRequests({ max: 30, windowMs: MINUTE }));
   app.on("POST", "/api/whisper/secrets", limitRequests({ max: 20, windowMs: HOUR, totalMax: 500 }));
   app.on("POST", "/api/whisper/asks", limitRequests({ max: 60, windowMs: HOUR, totalMax: 1000 }));

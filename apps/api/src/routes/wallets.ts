@@ -1,4 +1,9 @@
-import { isSignedByOwner, type Passkey, type WalletRecord } from "@ink402/whisper";
+import {
+  isDeletionSignedBy,
+  isSignedByOwner,
+  type Passkey,
+  type WalletRecord,
+} from "@ink402/whisper";
 import { StrKey } from "@stellar/stellar-sdk";
 import { Hono } from "hono";
 import { resolveRequestRpId } from "../lib/rp-id.js";
@@ -73,6 +78,20 @@ export function createWalletsRouter(store: Store, relayer: Relayer) {
       return c.json({ error: "This isn't a wallet" }, 400);
     }
     return c.json({ balanceUsdc: await relayer.balance(address) });
+  });
+
+  /** The owner's signature is needed, because this can't be undone. */
+  router.delete("/:address", async (c) => {
+    const address = c.req.param("address");
+    const { signature } = ((await c.req.json().catch(() => null)) ?? {}) as { signature?: unknown };
+    const noticeKey = await store.noticeKeyOf(address);
+    // Someone who tries again after a lost answer should hear that it worked.
+    if (!noticeKey) return c.json({ deleted: true });
+    if (typeof signature !== "string" || !isDeletionSignedBy(noticeKey, address, signature)) {
+      return c.json({ error: "Only the owner of a wallet can delete it" }, 403);
+    }
+    await store.deleteWallet(address);
+    return c.json({ deleted: true });
   });
 
   return router;

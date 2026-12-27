@@ -95,6 +95,8 @@ Someone who loses everything types the words into any browser. They get back the
 
 The server opens the wallet and finds it again, so the page doesn't take its word for it. With the key from the 12 words, it signs which keys belong to the wallet, and the server keeps that signature. The page then reads the wallet from Stellar. It accepts it only if exactly those keys can sign, and if it runs the code that the page knows. That code has no way to add or change keys later. So a dishonest server can't name a wallet that it can also sign for.
 
+Someone can also delete their account. The page signs that with the key that signs which browsers may be woken. The server then deletes the wallet's keys, its browsers and every secret that nobody paid for. A secret that someone paid for stays for its buyers, but it is off the wall and can't be bought any more. The words then find no wallet. The wallet itself stays on Stellar, because nobody can remove it, and so does the record of each purchase. Money left in it can't be reached from the page. On the main network, the page has to help its owner move the money out first.
+
 What stays in the browser is different for each kind of wallet. With a passkey, the browser keeps only the key that opens secrets. Without one it also keeps the key that signs payments, so anyone who can use that browser can spend the money.
 
 Whoever has the words has everything. Nobody can replace them.

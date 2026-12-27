@@ -16,7 +16,7 @@ export const wallets = pgTable("wallets", {
   words: text("words").notNull().unique(),
   credentialId: text("credential_id"),
   publicKeyHex: text("public_key_hex"),
-  /** Signs which browsers may be woken. */
+  /** Signs which browsers may be woken, and the end of the account. */
   noticeKey: text("notice_key").notNull(),
   /** The owner's signature of the keys above. Their browser checks it when they come back. */
   signature: text("signature").notNull(),
@@ -40,6 +40,8 @@ export const whisperSecrets = pgTable("whisper_secrets", {
   seed: integer("seed"),
   /** False until the server has seen the secret on Stellar. */
   sealed: boolean("sealed").default(false).notNull(),
+  /** True once the author deleted their account. Only people who already paid still see it. */
+  withdrawn: boolean("withdrawn").default(false).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

@@ -236,7 +236,7 @@ export class WhisperService {
     const secrets = await this.db
       .select(LISTED)
       .from(whisperSecrets)
-      .where(eq(whisperSecrets.sealed, true))
+      .where(and(eq(whisperSecrets.sealed, true), eq(whisperSecrets.withdrawn, false)))
       .orderBy(desc(whisperSecrets.createdAt))
       .limit(100);
     return { contractId, secrets };
@@ -326,7 +326,9 @@ export class WhisperService {
     const { id } = request;
     const { buyer } = body;
     const secret = await this.find(id);
-    if (!secret?.sealed) throw new WhisperRequestError("There is no such secret");
+    if (!secret?.sealed || secret.withdrawn) {
+      throw new WhisperRequestError("This secret isn't for sale any more");
+    }
     // Save this before the money moves, so a stopped server still finds the buyer again. A new
     // try restarts the clock, or the check could drop it because of an old one that failed.
     await this.db
