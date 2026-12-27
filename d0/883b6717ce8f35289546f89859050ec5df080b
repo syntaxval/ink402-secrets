@@ -1,0 +1,25 @@
+README.md
+  s_18af36afbb9b32::t_59e08117723b00 82
+apps/api/src/app.ts
+  s_18af36afbb9b32::t_faa7576ab9e05c 37
+apps/web/public/_headers
+  s_18af36afbb9b32::t_f9999345e0207f 2
+apps/api/src/app.test.ts
+  s_18af36afbb9b32::t_15756e67e73c53 80,82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d0883b6717ce8f35289546f89859050ec5df080b",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
