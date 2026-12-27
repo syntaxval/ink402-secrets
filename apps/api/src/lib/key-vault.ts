@@ -30,7 +30,7 @@ export class KeyVault {
     this.lockKey = Buffer.from(lockKeyHex, "hex");
   }
 
-  /** The column also holds plain settings such as the splitter fee. Those stay readable. */
+  /** The column also holds plain settings such as "n/a". Those stay readable. */
   static isUnlockedWalletKey(value: string): boolean {
     return StrKey.isValidEd25519SecretSeed(value);
   }

@@ -1,6 +1,5 @@
-import { NOTE_DESIGNS } from "@ink402/shared";
+import { NOTE_DESIGNS, SECRET_LIMITS } from "@ink402/shared";
 import { type Context, Hono } from "hono";
-import { checkSecretText } from "../lib/secret-text.js";
 import { isPushAddress, type PushSender } from "../push.js";
 import { WhisperRequestError, type WhisperService } from "../whisper.js";
 
@@ -38,14 +37,10 @@ function requireAddress(value: string) {
   if (!ADDRESS.test(value)) throw new WhisperRequestError("This isn't a Stellar address");
 }
 
-export function createWhisperRouter(service: WhisperService | null, push: PushSender | null) {
+export function createWhisperRouter(service: WhisperService, push: PushSender) {
   const router = new Hono();
 
-  router.get("/secrets", async (c) =>
-    c.json(service ? await service.list() : { contractId: null, secrets: [] }),
-  );
-
-  if (!service || !push) return router;
+  router.get("/secrets", async (c) => c.json(await service.list()));
 
   router.get("/secrets/:id", async (c) => {
     const secret = await service.find(c.req.param("id"));
@@ -103,8 +98,13 @@ export function createWhisperRouter(service: WhisperService | null, push: PushSe
   router.post("/secrets", async (c) => {
     const body = await readFields(c, ["author", "title", "box", "authorization"]);
     requireAddress(body.author);
-    const problem = checkSecretText({ title: body.title });
-    if (problem) throw new WhisperRequestError(problem);
+    // Counts an emoji as one character, like a person would.
+    const titleLength = Array.from(body.title).length;
+    if (titleLength === 0 || titleLength > SECRET_LIMITS.titleChars) {
+      throw new WhisperRequestError(
+        `The title must have 1 to ${SECRET_LIMITS.titleChars} characters`,
+      );
+    }
     if (body.authorization.length > MAX_AUTHORIZATION_CHARS) {
       throw new WhisperRequestError("This authorization is too long");
     }

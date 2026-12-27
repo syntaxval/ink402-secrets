@@ -1,5 +1,7 @@
 # ink402 secrets: version 1 spec
 
+> This describes an older version of ink402. [`whisper-lock.md`](./whisper-lock.md) describes what the app does now.
+
 Status: draft for review. No product code has changed yet.
 
 This repo started as a copy of `syntaxval/ink402` at the tag `media-platform-final`. `docs/architecture.md` still describes that older product. Where the two disagree, this file wins.

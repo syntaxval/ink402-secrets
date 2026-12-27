@@ -1,6 +1,6 @@
 import { generateMnemonic, mnemonicToSeed, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import { Keypair } from "@stellar/stellar-sdk";
 
 const ED25519_CURVE_SEED = new TextEncoder().encode("ed25519 seed");
 const HARDENED_OFFSET = 0x80000000;
@@ -13,13 +13,6 @@ export function normalizeRecoveryPhrase(input: string): string {
 /** Generate a standard 12-word (128-bit entropy) BIP-39 English recovery phrase. */
 export function generateRecoveryPhrase(): string {
   return generateMnemonic(wordlist, 128);
-}
-
-/** Validate a BIP-39 English recovery phrase (word count + checksum). */
-export function isValidRecoveryPhrase(input: string): boolean {
-  const normalized = normalizeRecoveryPhrase(input);
-  if (!normalized) return false;
-  return validateMnemonic(normalized, wordlist);
 }
 
 async function hmacSha512(keyBytes: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
@@ -91,37 +84,4 @@ export async function deriveSecretsKey(phrase: string): Promise<string> {
     256,
   );
   return Buffer.from(bits).toString("hex");
-}
-
-export type ResolvedRecoveryInput =
-  | { kind: "phrase"; publicKey: string; secretKey: string }
-  | { kind: "secret_key"; publicKey: string; secretKey: string };
-
-/**
- * Accept EITHER a 12-word (or 24-word) BIP-39 recovery phrase OR a raw backup secret key (`S...`).
- * Returns the derived Ed25519 keypair, or null if invalid.
- */
-export async function resolveRecoveryInput(input: string): Promise<ResolvedRecoveryInput | null> {
-  const trimmed = input.trim();
-  if (!trimmed) return null;
-
-  if (StrKey.isValidEd25519SecretSeed(trimmed)) {
-    const kp = Keypair.fromSecret(trimmed);
-    return {
-      kind: "secret_key",
-      publicKey: kp.publicKey(),
-      secretKey: kp.secret(),
-    };
-  }
-
-  if (isValidRecoveryPhrase(trimmed)) {
-    const derived = await deriveKeypairFromRecoveryPhrase(trimmed);
-    return {
-      kind: "phrase",
-      publicKey: derived.publicKey,
-      secretKey: derived.secretKey,
-    };
-  }
-
-  return null;
 }

@@ -1,5 +1,7 @@
 # `ink402` — Permissionless x402 Content, Autographs & Ledger-Governed Budgets on Stellar
 
+> This describes an older version of ink402. [`whisper-lock.md`](./whisper-lock.md) describes what the app does now.
+
 > [!NOTE]
 > Living design notebook. We'll evolve this as we explore technical "fractals" and move it into a fresh repository's `docs/` folder once the concept and stack solidify.
 

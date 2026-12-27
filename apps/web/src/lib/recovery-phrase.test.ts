@@ -3,9 +3,7 @@ import {
   deriveKeypairFromRecoveryPhrase,
   deriveSecretsKey,
   generateRecoveryPhrase,
-  isValidRecoveryPhrase,
   normalizeRecoveryPhrase,
-  resolveRecoveryInput,
 } from "./recovery-phrase.js";
 
 describe("BIP-39 / SEP-0005 Recovery Phrase", () => {
@@ -16,18 +14,11 @@ describe("BIP-39 / SEP-0005 Recovery Phrase", () => {
     expect(derived.secretKey).toBe("SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN");
   });
 
-  it("generates a valid 12-word phrase and resolves both phrase and raw secret key", async () => {
+  it("makes 12 words that work", async () => {
     const phrase = generateRecoveryPhrase();
     expect(phrase.split(" ")).toHaveLength(12);
-    expect(isValidRecoveryPhrase(phrase)).toBe(true);
-
-    const fromPhrase = await resolveRecoveryInput(`  ${phrase.toUpperCase()}  `);
-    expect(fromPhrase?.kind).toBe("phrase");
-    expect(fromPhrase?.secretKey.startsWith("S")).toBe(true);
-
-    const fromSecret = await resolveRecoveryInput(fromPhrase?.secretKey ?? "");
-    expect(fromSecret?.kind).toBe("secret_key");
-    expect(fromSecret?.publicKey).toBe(fromPhrase?.publicKey);
+    const derived = await deriveKeypairFromRecoveryPhrase(phrase);
+    expect(await deriveKeypairFromRecoveryPhrase(`  ${phrase.toUpperCase()}  `)).toEqual(derived);
   });
 
   it("reads the words back however they were saved", () => {
@@ -43,9 +34,8 @@ describe("BIP-39 / SEP-0005 Recovery Phrase", () => {
     }
   });
 
-  it("rejects invalid phrases and keys", async () => {
-    expect(isValidRecoveryPhrase("not a real recovery phrase at all")).toBe(false);
-    expect(await resolveRecoveryInput("invalid input")).toBeNull();
+  it("rejects invalid phrases", async () => {
+    await expect(deriveKeypairFromRecoveryPhrase("not a real phrase")).rejects.toThrow("Invalid");
   });
 
   it("always works out the same key for secrets", async () => {

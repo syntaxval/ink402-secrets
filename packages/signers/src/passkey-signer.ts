@@ -17,11 +17,6 @@ export interface CreatedPasskeyCredential {
   publicKeyHex: string;
 }
 
-export interface PasskeyCapabilities {
-  supported: boolean;
-  platformAuthenticator: boolean;
-}
-
 // NIST P-256 curve order N and half-order N/2 for Soroban secp256r1 low-S normalization
 const P256_ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 const P256_HALF_ORDER = P256_ORDER >> 1n;
@@ -161,50 +156,6 @@ function mapWebAuthnError(err: unknown): Error {
     }
   }
   return err instanceof Error ? err : new Error("WebAuthn passkey operation failed");
-}
-
-/**
- * Feature-detect WebAuthn Passkey support using PublicKeyCredential.getClientCapabilities()
- * with graceful fallback for older browsers.
- */
-export async function checkPasskeySupport(): Promise<PasskeyCapabilities> {
-  if (
-    typeof window === "undefined" ||
-    typeof PublicKeyCredential === "undefined" ||
-    !navigator.credentials
-  ) {
-    return { supported: false, platformAuthenticator: false };
-  }
-
-  const pkc = PublicKeyCredential as unknown as {
-    getClientCapabilities?: () => Promise<Record<string, boolean>>;
-    isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean>;
-  };
-
-  if (typeof pkc.getClientCapabilities === "function") {
-    try {
-      const caps = await pkc.getClientCapabilities();
-      return {
-        supported: true,
-        platformAuthenticator: Boolean(
-          caps.passkeyPlatformAuthenticator ?? caps.userVerifyingPlatformAuthenticator,
-        ),
-      };
-    } catch {
-      // Fall through to legacy check
-    }
-  }
-
-  if (typeof pkc.isUserVerifyingPlatformAuthenticatorAvailable === "function") {
-    try {
-      const available = await pkc.isUserVerifyingPlatformAuthenticatorAvailable();
-      return { supported: true, platformAuthenticator: available };
-    } catch {
-      return { supported: true, platformAuthenticator: false };
-    }
-  }
-
-  return { supported: true, platformAuthenticator: false };
 }
 
 /**

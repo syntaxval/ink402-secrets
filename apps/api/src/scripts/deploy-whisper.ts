@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Asset, Networks } from "@stellar/stellar-sdk";
-import { PostgresStore } from "../store.js";
+import { Store } from "../store.js";
 import { WHISPER_CONTRACT_ROLE } from "../whisper.js";
 
 /**
  * Deploy the whisper contract to testnet. Run `stellar contract build` in `contracts/` and
- * `deploy-splitter.ts` first. That script creates the treasury and the USDC contract.
+ * `create-treasury.ts` first.
  */
 const WASM = fileURLToPath(
   new URL(
@@ -15,10 +15,10 @@ const WASM = fileURLToPath(
   ),
 );
 
-const store = new PostgresStore();
+const store = new Store();
 const relayer = await store.getSystemAccount("relayer");
 if (!relayer || !(await store.getSystemAccount("treasury")))
-  throw new Error("Run deploy-splitter.ts first");
+  throw new Error("Run create-treasury.ts first");
 
 const token = new Asset("USDC", relayer.publicKey).contractId(Networks.TESTNET);
 const output = execFileSync(

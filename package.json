@@ -2,24 +2,19 @@
   "name": "ink402",
   "version": "0.1.0",
   "private": true,
-  "description": "Anonymous secrets for sale, paid with HTTP 402 on Stellar",
+  "description": "Anonymous secrets for sale on Stellar",
   "type": "module",
   "packageManager": "pnpm@11.28.11",
   "scripts": {
     "dev": "pnpm --parallel --filter @ink402/api --filter @ink402/web dev",
-    "dev:sim": "INK402_MODE=simulated INK402_SIM_SETTLE_MS=5000 INK402_SIM_PERSIST=1 pnpm --parallel --filter @ink402/api --filter @ink402/web dev",
-    "dev:all": "pnpm --parallel run dev:autograph & pnpm dev",
     "dev:api": "pnpm --filter @ink402/api dev",
     "dev:web": "pnpm --filter @ink402/web dev",
     "dev:tunnel": "npx -y cloudflared tunnel --url http://localhost:5273",
-    "dev:autograph": "cd services/autograph && uv run uvicorn main:app --host 127.0.0.1 --port 4121 --reload",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "lint": "biome check .",
-    "lint:fix": "biome check --write .",
-    "wipe": "pnpm --filter @ink402/api wipe",
-    "seed:demo": "pnpm --filter @ink402/api seed:demo"
+    "lint:fix": "biome check --write ."
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

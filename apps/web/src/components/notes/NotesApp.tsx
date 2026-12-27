@@ -2,8 +2,8 @@ import type { ListedSecret } from "@ink402/whisper";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAnswers } from "../../lib/use-answers.js";
+import { fetchBalance } from "../../lib/wallet-api.js";
 import { createPerson, savedWallet } from "../../lib/whisper-wallet.js";
-import { fetchDemoBalance } from "../../lib/x402-client.js";
 import { FoldScreen } from "./FoldScreen.js";
 import { MineScreen } from "./MineScreen.js";
 import { NoteGrid } from "./NoteGrid.js";
@@ -57,7 +57,7 @@ export default function NotesApp() {
   });
   const balance = useQuery({
     queryKey: ["whisper", "balance", person?.wallet.address],
-    queryFn: () => fetchDemoBalance(person?.wallet.address ?? ""),
+    queryFn: () => fetchBalance(person?.wallet.address ?? ""),
     enabled: person !== null,
     refetchInterval: 20_000,
   });

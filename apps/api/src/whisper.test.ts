@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { Address, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
-import { createApp } from "./app.js";
 import type { PushSender } from "./push.js";
 import { createWhisperRouter } from "./routes/whisper.js";
 import {
@@ -88,13 +87,6 @@ describe("fees", () => {
     }
     expect(feeFor(0.04, 0.116)).toBe(200_000n); // 2 cents, the least we charge
     expect(feeFor(0.155, 0.116)).toBe(300_000n);
-  });
-});
-
-describe("without Stellar", () => {
-  it("says that there is no whisper contract", async () => {
-    const response = await createApp({ mode: "simulated" }).request("/api/whisper/secrets");
-    expect(await response.json()).toEqual({ contractId: null, secrets: [] });
   });
 });
 

@@ -1,5 +1,7 @@
 # `ink402` — UI / UX / CX Redesign Plan
 
+> This describes an older version of ink402. [`whisper-lock.md`](./whisper-lock.md) describes what the app does now.
+
 > Living product & interface plan. Goal: **"Apple Pay / Gumroad simplicity on the surface, alien technology quietly powering it underneath."**
 
 ---

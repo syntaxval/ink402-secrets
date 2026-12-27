@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { PostgresStore } from "../store.js";
+import { Store } from "../store.js";
 
 /**
  * Pay Stellar to keep the code of our contracts for 60 days from now. Run it after deploying, and
@@ -8,11 +8,11 @@ import { PostgresStore } from "../store.js";
  * their own storage, but the code is shared, so that part is ours.
  */
 const LEDGERS = 60 * 17_280;
-const store = new PostgresStore();
+const store = new Store();
 const relayer = await store.getSystemAccount("relayer");
-if (!relayer) throw new Error("Run deploy-splitter.ts first");
+if (!relayer) throw new Error("Run create-treasury.ts first");
 
-for (const name of ["passkey_account", "whisper", "splitter"]) {
+for (const name of ["passkey_account", "whisper"]) {
   const wasm = fileURLToPath(
     new URL(
       `../../../../contracts/target/wasm32v1-none/release/ink402_${name}.wasm`,

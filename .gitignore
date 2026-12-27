@@ -17,11 +17,6 @@ build/
 .data/
 storage/
 
-# Python sidecar
-.venv/
-__pycache__/
-.pytest_cache/
-
 # Soroban / Rust contracts
 contracts/target/
 

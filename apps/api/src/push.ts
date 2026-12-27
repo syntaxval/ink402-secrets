@@ -3,7 +3,7 @@ import { desc, eq, inArray } from "drizzle-orm";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import type { Ink402Db } from "./db/client.js";
 import { whisperPushes } from "./db/schema.js";
-import type { Ink402Store } from "./store.js";
+import type { Store } from "./store.js";
 
 const PUSH_KEY_ROLE = "push";
 const BROWSERS_PER_WALLET = 5;
@@ -46,7 +46,7 @@ export class PushSender {
 
   constructor(
     private readonly db: Ink402Db,
-    private readonly store: Ink402Store,
+    private readonly store: Store,
   ) {}
 
   /** Browsers only accept pushes from the key they were given. */

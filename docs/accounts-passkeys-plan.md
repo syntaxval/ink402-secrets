@@ -1,5 +1,7 @@
 # `ink402` — User Accounts, Multi-Passkey & Identity Plan
 
+> This describes an older version of ink402. [`whisper-lock.md`](./whisper-lock.md) describes what the app does now.
+
 > Living architecture & implementation plan captured from our design session.
 > Guiding principle: **"Smart Safe on Soroban + Lightweight Storefront Card in Postgres — zero passwords, zero KYC, instant UX."**
 

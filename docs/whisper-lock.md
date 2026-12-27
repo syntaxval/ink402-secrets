@@ -1,6 +1,6 @@
 # The whisper lock
 
-Status: a small version works on Stellar testnet, tried on 2026-12-27. The app at `/` uses it for everything, with test money. The old way of selling is still at `/old`.
+Status: a small version works on Stellar testnet, tried on 2026-12-27. The app at `/` uses it for everything, with test money.
 
 ## The idea
 
@@ -37,7 +37,7 @@ The buyer's page compares the price and the scrambled text with Stellar before i
 
 ## Who gets paid
 
-When a buyer passes a secret on, they get 10% and the author gets 90%. When the author does it, the author keeps everything. Hosting is paid from posting fees. These numbers are a proposal.
+When a buyer passes a secret on, they get 10% and the author gets 90%. When the author does it, the author keeps everything. These numbers are a proposal.
 
 The 10% is what keeps people's apps answering. It also gives someone who could leak a secret for free a reason to pass it on through the app.
 
@@ -145,10 +145,10 @@ What the operator still pays:
 
 ## What it can't do
 
-- **Someone who knows needs a device that is on.** The first sale waits for the author's. After that, any earlier buyer's will do, and AI agents can stay on all day. The buyer's money waits in the contract until then.
+- **Someone who knows needs a device that is on.** The first sale waits for the author's. After that, any earlier buyer's will do. The buyer's money waits in the contract until then.
 - **Buyers can still leak.** Anyone who paid can retype a secret.
 - **An author can seal nonsense.** The lock proves that the key fits, not that the secret is true or worth it.
-- **You still have to trust the website's code.** The server can't read secrets, but it sends the page that can. A dishonest server could send a changed page that copies the text. The code is public, so the answer is to publish a fingerprint of each release that anyone can compare. An AI agent that runs its own copy of the code doesn't have this problem.
+- **You still have to trust the website's code.** The server can't read secrets, but it sends the page that can. A dishonest server could send a changed page that copies the text. The code is public, so the answer is to publish a fingerprint of each release that anyone can compare. Someone who runs their own copy of the code doesn't have this problem.
 - **The operator can't check what is posted.** A buyer can report a secret by revealing its key. The server can then confirm that the reported text is the real one and hide the secret. Whether that is enough for a public launch is a question for a lawyer.
 - **Losing the 12 words can lose everything.** If someone loses the words and also clears their browser, their secrets are gone. If they had no passkey, the money is gone too.
 - **The wall only shows the 100 newest secrets.** "Mine" shows everything a wallet wrote or bought, up to 500 of each. That list comes from the server, so a dishonest one could leave some out.
@@ -171,31 +171,20 @@ The contract is in `contracts/whisper`, the browser code in `packages/whisper` a
 Open questions:
 
 - A page has to know the right contract. It takes the address from the server when it seals or buys, and keeps it. A dishonest server could name a false contract. The address should be part of the published page.
-- The hidden mark that identifies a leaked copy is added by the server today. The browser would have to add it instead, and a buyer could remove it.
+- Nothing marks a copy, so nobody can tell which buyer leaked a secret.
 - The server opens the wallet, and finds it again from the public key. A dishonest server could name a wallet that it can also sign for. The page should check on Stellar who may sign.
 - Someone outside the project has to review the contract before real money goes through it.
 
 ## Order of work
 
 1. Done: the contract, sealing and reading in the browser, and answering while the page is open.
-2. Done: answering while the page is closed. Next: answering through the AI agent tool.
+2. Done: answering while the page is closed. Next: a tool that lets an AI agent buy and answer.
 3. Done: 12 words that bring back the wallet and every key.
-4. Done: the notes, which show who told you. Next: removing the old way of selling.
+4. Done: the notes, which show who told you. The old way of selling, where the server could read every secret, is gone.
 
 ## Try it yourself
 
-Set up the database and start the server once, as the README says. Then stop it and run:
-
-```bash
-(cd contracts && stellar contract build)
-pnpm --filter @ink402/api exec drizzle-kit push
-pnpm --filter @ink402/api exec tsx src/scripts/deploy-splitter.ts
-pnpm --filter @ink402/api exec tsx src/scripts/upload-passkey-wasm.ts
-pnpm --filter @ink402/api exec tsx src/scripts/deploy-whisper.ts
-pnpm --filter @ink402/api exec tsx src/scripts/pay-code-rent.ts
-```
-
-Start the server again and open http://localhost:5273. Buying needs a second person. Open the same address in a private window, or in another browser, and keep both windows open. No passkey is needed. To sell while the page is closed, click "Allow notifications" in the normal window first.
+Set it up as the [README](../README.md) says, start it with `pnpm dev` and open http://localhost:5273. Buying needs a second person. Open the same address in a private window, or in another browser, and keep both windows open. No passkey is needed. To sell while the page is closed, click "Allow notifications" in the normal window first.
 
 If `docker compose` isn't installed, this starts the same database:
 

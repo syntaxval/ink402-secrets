@@ -15,7 +15,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ink402/shared": "workspace:*",
     "@stellar/stellar-sdk": "^17.5.0"
   }
 }

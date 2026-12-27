@@ -7,8 +7,8 @@ import type { Ink402Db } from "./db/client.js";
 import { userProfiles, whisperAsks, whisperSecrets } from "./db/schema.js";
 import { xlmPriceUsd } from "./lib/xlm-price.js";
 import type { PushSender } from "./push.js";
-import type { StellarTestnetRelayer } from "./stellar-testnet.js";
-import type { Ink402Store } from "./store.js";
+import type { Relayer } from "./relayer.js";
+import type { Store } from "./store.js";
 
 export const WHISPER_CONTRACT_ROLE = "contract:whisper";
 
@@ -173,9 +173,8 @@ export class WhisperService {
 
   constructor(
     private readonly db: Ink402Db,
-    private readonly store: Ink402Store,
-    private readonly relayer: StellarTestnetRelayer,
-    private readonly seededSlugs: string[],
+    private readonly store: Store,
+    private readonly relayer: Relayer,
     private readonly push: PushSender,
   ) {}
 
@@ -225,7 +224,6 @@ export class WhisperService {
     if (request.helper !== fees.helper || request.fee < BigInt(fees[action])) {
       throw new WhisperRequestError("The fee has changed. Reload the page and try again.");
     }
-    await this.relayer.ensureInitialized(this.seededSlugs);
     // The opening part was spent when the wallet was made, so it can't pay for this too.
     const forThis = request.fee - BigInt(fees.opening);
     const maxFee = mostCoveredBy(forThis, await xlmPriceUsd());
@@ -356,7 +354,6 @@ export class WhisperService {
     const { id, buyer, teller, key, hint } = body;
     const secret = await this.find(id);
     if (!secret) throw new WhisperRequestError("There is no such secret");
-    await this.relayer.ensureInitialized(this.seededSlugs);
     const contract = new WhisperContract(secret.contractId);
     try {
       const { txHash } = await this.relayer.submitOperation(
@@ -482,7 +479,6 @@ export class WhisperService {
     if (!ask) {
       if (isOld(row.createdAt)) await this.db.delete(whisperAsks).where(here);
     } else if (ledger > ask.until) {
-      await this.relayer.ensureInitialized(this.seededSlugs);
       await this.relayer.submitOperation(contract.refundOperation(row.secretId, row.buyer));
       await this.db.delete(whisperAsks).where(here);
     } else if (row.status === "sending") {

@@ -7,9 +7,9 @@ import {
 import { Person } from "@ink402/whisper";
 import { Keypair } from "@stellar/stellar-sdk";
 import { deriveKeypairFromRecoveryPhrase, deriveSecretsKey } from "./recovery-phrase.js";
+import { findWallet, openPasskeyWallet, openWallet } from "./wallet-api.js";
 import { turnPushOff } from "./whisper-push.js";
 import { whisperStorage } from "./whisper-storage.js";
-import { openWallet, provisionPasskeyWallet } from "./x402-client.js";
 
 const STORAGE_KEY = "ink402_whisper_wallet";
 
@@ -42,19 +42,11 @@ export async function removeWallet(wallet: WhisperWallet) {
 export async function createWallet(phrase: string, withPasskey: boolean): Promise<WhisperWallet> {
   const { master, keypair, publicKeyHex } = await readWords(phrase);
   if (withPasskey) {
-    const { contractId, credentialId, rpId } = await provisionPasskeyWallet(
-      undefined,
-      publicKeyHex,
-    );
-    return save({
-      address: contractId,
-      master,
-      signer: { kind: "passkey", credentialId, rpId },
-    });
+    const { address, credentialId, rpId } = await openPasskeyWallet(publicKeyHex);
+    return save({ address, master, signer: { kind: "passkey", credentialId, rpId } });
   }
-  const { contractId } = await openWallet({ recoveryKeyHex: publicKeyHex });
   return save({
-    address: contractId,
+    address: await openWallet({ recoveryKeyHex: publicKeyHex }),
     master,
     signer: { kind: "words", secretKey: keypair.secret() },
   });
@@ -62,14 +54,8 @@ export async function createWallet(phrase: string, withPasskey: boolean): Promis
 
 export async function restoreWallet(phrase: string): Promise<WhisperWallet> {
   const { master, keypair, publicKeyHex } = await readWords(phrase);
-  const response = await fetch(`/api/passkey/recovery/${publicKeyHex}`);
-  const { contractId, error } = (await response.json().catch(() => ({}))) as {
-    contractId?: string;
-    error?: string;
-  };
-  if (!contractId) throw new Error(error ?? `The server didn't answer (${response.status})`);
   return save({
-    address: contractId,
+    address: await findWallet(publicKeyHex),
     master,
     signer: { kind: "words", secretKey: keypair.secret() },
   });
