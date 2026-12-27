@@ -237,11 +237,7 @@ export default function NotesApp() {
           )}
           <footer>
             <p>
-              Made with{" "}
-              <span role="img" aria-label="love">
-                ♥︎
-              </span>{" "}
-              by{" "}
+              Made by{" "}
               <a href="https://github.com/syntaxval" target="_blank" rel="noreferrer">
                 syntaxval
               </a>
