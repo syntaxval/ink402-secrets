@@ -1,0 +1,27 @@
+LICENSE
+  s_e67cdf7c17a10a::t_e3621c4e7f07c4 1-201
+README.md
+  s_e67cdf7c17a10a::t_01bd461ebda9f0 1-84,87,89,91-97,99,101-103,105,107-113,115,117,119,122-123,125-126,128,131,133,135,137,139-147,149,151,153
+apps/web/src/notes/fonts/LICENSE.txt
+  s_e67cdf7c17a10a::t_33d63d11a50a85 1-106
+docs/running-your-own.md
+  s_e67cdf7c17a10a::t_5021c217b3ce62 1-52
+package.json
+  s_e67cdf7c17a10a::t_1fbcaf7049fdb8 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1457cd3025dcc46e097956802bfd4a9e280138ee",
+  "prompts": {},
+  "sessions": {
+    "s_e67cdf7c17a10a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_e67cdf7c17a10a",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
