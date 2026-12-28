@@ -68,15 +68,30 @@ function towards([x, y]: [number, number], [toX, toY]: [number, number]) {
   return [x + (toX - x) * part, y + (toY - y) * part];
 }
 
+/**
+ * Text that lines can pass behind. The outline is a copy of its own underneath, because Safari
+ * paints one letter after the other, so the outline of each would cover the letter before it.
+ */
+function Outlined({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <g className="outline">{children}</g>
+      {children}
+    </>
+  );
+}
+
 function Lines({ x, y, lines }: { x: number; y: number; lines: string[] }) {
   return (
-    <text x={x} y={y} textAnchor="middle" className="label">
-      {lines.map((line, index) => (
-        <tspan key={line} x={x} dy={index === 0 ? 0 : 17}>
-          {line}
-        </tspan>
-      ))}
-    </text>
+    <Outlined>
+      <text x={x} y={y} textAnchor="middle">
+        {lines.map((line, index) => (
+          <tspan key={line} x={x} dy={index === 0 ? 0 : 17}>
+            {line}
+          </tspan>
+        ))}
+      </text>
+    </Outlined>
   );
 }
 
@@ -293,9 +308,11 @@ function saleDrawing(width: number, lanes: number[], letter: number): Drawing {
     return (
       <g key={name}>
         <path className="rule" d={`M0 ${top}H${width}`} />
-        <text x="0" y={top - 9} className="phase">
-          {name}
-        </text>
+        <Outlined>
+          <text x="0" y={top - 9} className="phase">
+            {name}
+          </text>
+        </Outlined>
         {rows}
       </g>
     );

@@ -198,11 +198,10 @@
   .does {
     font-size: 16px;
   }
-  .label {
+  .outline {
     stroke: var(--paper);
     stroke-width: 6px;
     stroke-linejoin: round;
-    paint-order: stroke;
   }
   .arrow {
     fill: none;
@@ -235,11 +234,6 @@
   .phase {
     fill: #fff;
     font-weight: 600;
-  }
-  .phase {
-    stroke: var(--paper);
-    stroke-width: 6px;
-    paint-order: stroke;
   }
   .diagram figcaption {
     display: flex;
