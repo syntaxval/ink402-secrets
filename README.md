@@ -1,106 +1,153 @@
-# ink402
+<p align="center">
+  <a href="https://ink402.pages.dev"><img src="docs/images/banner.webp" alt="Sell a secret I can't read. Four folded paper notes, each sealed with an ink mark." width="100%"></a>
+</p>
 
-Anonymous secrets for sale on **Stellar**. A secret is a folded paper note. Its author sets the price, and only the people who pay can open it.
+<h1 align="center">ink402</h1>
 
-The author's browser locks each secret before it sends it. The server stores only scrambled text, so whoever runs it can't read a secret without buying it. [`docs/whisper-lock.md`](./docs/whisper-lock.md) explains how that works, what it costs and what it can't do.
+<p align="center">
+  Sell a secret on a folded paper note. Strangers pay a few cents to open it.<br>
+  The server that sells it can't read it.
+</p>
 
-It runs on Stellar's test network with test money.
+<p align="center">
+  <a href="https://ink402.pages.dev"><b>Try it</b></a> ·
+  <a href="https://ink402.pages.dev/#/about"><b>What is this?</b></a> ·
+  <a href="https://ink402.pages.dev/#/about/advanced"><b>How it's built</b></a> ·
+  <a href="docs/whisper-lock.md"><b>The lock</b></a>
+</p>
 
-## What is in here
+<p align="center">
+  <a href="https://github.com/syntaxval/ink402-secrets/actions/workflows/ci.yml"><img src="https://github.com/syntaxval/ink402-secrets/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-4c6f62" alt="License: Apache 2.0"></a>
+  <a href="https://ink402.pages.dev"><img src="https://img.shields.io/badge/live-ink402.pages.dev-141d3a" alt="Live at ink402.pages.dev"></a>
+  <a href="https://stellar.expert/explorer/testnet/contract/CBJKHR4USGZWWY7GUVWDUQZHZIR25SIIY6LKTREF4EZF3CQAJWF7XYVE"><img src="https://img.shields.io/badge/Stellar-testnet-141d3a?logo=stellar&logoColor=white" alt="Stellar testnet"></a>
+</p>
 
-```text
-apps/
-  web/              # The website: Vite, React and three.js
-  api/              # The server: Hono, Drizzle and a Cloudflare Durable Object
-packages/
-  shared/           # Prices and limits that the website and the server share
-  signers/          # Passkeys and the signatures that a wallet accepts
-  whisper/          # The whisper lock
-contracts/
-  whisper/          # Holds a buyer's money until the key arrives
-  passkey-account/  # The wallet
-docs/
-  whisper-lock.md   # How selling a secret works
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-Soroban-b9654f?logo=rust&logoColor=white" alt="Rust and Soroban">
+  <img src="https://img.shields.io/badge/TypeScript-5268a8?logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/React_19-5268a8?logo=react&logoColor=white" alt="React 19">
+  <img src="https://img.shields.io/badge/three.js-1d1d1f?logo=threedotjs&logoColor=white" alt="three.js">
+  <img src="https://img.shields.io/badge/Cloudflare-b5803c?logo=cloudflare&logoColor=white" alt="Cloudflare">
+</p>
+
+> [!NOTE]
+> This is an experiment with play money. It runs on Stellar's test network, and nobody outside the project has reviewed the contracts. Don't use it with real money.
+
+## What it does
+
+- **The server can't read what it sells.** Your browser locks the secret first. The server gets scrambled text and never the key.
+- **Buyers become sellers.** Whoever bought a secret can pass it on to the next buyer, and keeps 10% of the price. It works while the author is asleep.
+- **The contract checks a key it never sees.** It verifies the wrapped key on Stellar and pays the author in the same step. If no key arrives in time, the buyer gets the price back.
+- **Nobody owns the contract.** It has no admin, no upgrade and no way for me to take the money out.
+- **No email, no password, no coins to buy first.** Approve with Touch ID or a PIN. Twelve words bring back your account and every secret you wrote or bought.
+- **Notes sell while the page is closed.** A push wakes a small worker in the seller's browser. It checks the payment on Stellar, wraps the key and sends it.
+
+## The notes
+
+Every secret is written on 3D paper that folds. There are twelve designs, drawn in code from a seed number, and three of them are rare. You don't pick one. You get dealt one.
+
+<p align="center">
+  <img src="docs/images/notes.webp" alt="The same secret dealt on different papers: night blue, washi, a banknote, graph paper and a map." width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/images/wall.webp" alt="The wall of sealed notes, with titles, prices and how many people already know." width="100%">
+  <br><sub>The wall, filled with example notes. Every ink mark belongs to one account.</sub>
+</p>
+
+## How it works
+
+<p align="center">
+  <img src="docs/images/architecture.webp" alt="The browser sends locked text and signed orders to the server. The server sends transactions to Stellar and pays the network. The browser reads Stellar directly to check on the server." width="100%">
+</p>
+
+One sale, when the author's browser passes on the key:
+
+```mermaid
+sequenceDiagram
+    participant A as Author
+    participant S as Server
+    participant C as Contract on Stellar
+    participant B as Buyer
+    A->>S: Scrambled text, signed order
+    S->>C: seal() with lock, price, fingerprint
+    B->>C: Compare price and fingerprint
+    B->>S: Signed order to pay
+    S->>C: ask() puts the price in the contract
+    S-->>A: Someone paid
+    A->>C: Check that they did
+    A->>S: The key, wrapped for this buyer
+    S->>C: tell() checks the wrapped key
+    C->>A: The price, in the same step
+    B->>C: Read the wrapped key
+    Note over B: Unwrap it and open the text
 ```
 
-## Set it up
+### The lock
 
-You need Node, pnpm, Rust and the [Stellar CLI](https://developers.stellar.org/docs/tools/cli).
+The key to a secret is a BLS signature, and the buyer gets it as a [verifiably encrypted signature](https://crypto.stanford.edu/~dabo/abstracts/aggreg.html) on the curve BLS12-381.
+
+| Step | | |
+| :--- | :--- | :--- |
+| The author locks | `V = s·G2` and `K = s·H(id)` | V goes on Stellar. K stays in the browser. |
+| The buyer asks | `B = b·G2` and `W = b·G1` | The price goes into the contract. |
+| Someone who knows wraps | `P = K + r·W` and `R = r·G1` | Only the buyer can undo this. |
+| The contract checks | `e(P, G2) = e(H(id), V) · e(R, B)` | True only if K is inside P. |
+| The buyer unwraps | `K = P - b·R` | Now they can pass it on too. |
+
+You can run this on a secret of your own [on the site](https://ink402.pages.dev/#/about/advanced):
+
+<p align="center">
+  <img src="docs/images/lock.webp" alt="A text box with a secret, and below it what the server stores, what Stellar stores, what one buyer reads and what a stranger gets." width="100%">
+</p>
+
+### If the server cheats
+
+| The server | What happens |
+| :--- | :--- |
+| invents a buyer | The seller's browser looks for the payment on Stellar and doesn't answer. |
+| shows a wrong price or another text | The buyer's browser compares both with Stellar and doesn't pay. |
+| keeps a wrapped key for itself | It can read that one secret. The seller's browser notices and stops answering. |
+| hands out an account that it can open too | The browser checks the account's code and keys on Stellar and refuses it. |
+| sends a changed website | **This works.** You have to trust the page you load, or run your own. |
+
+A script tries the first four on the test network. [The lock's own page](docs/whisper-lock.md) has the full list, the costs and what is still unsolved.
+
+## Run it
+
+You need Node 24, pnpm, Rust and the [Stellar CLI](https://developers.stellar.org/docs/tools/cli).
 
 ```bash
-# 1. Install the packages and build the contracts
 pnpm install
 (cd contracts && stellar contract build)
 
-# 2. Make the server's wallets, keys and contract on the test network. You need this once.
+# Makes wallets, keys and a contract on the test network. You need this once.
 pnpm --filter @ink402/api set-up local
 
-# 3. Start the website and the server
 pnpm dev
 ```
 
-- **Web UI:** http://localhost:5273
-- **API Server:** http://localhost:4120
+Open http://localhost:5273. To buy your own secret, open it in a private window too. The keys are in `~/.ink402-secrets`, outside this folder.
 
-The keys are in `~/.ink402-secrets`, outside this folder. The local database is in `apps/api/.wrangler`.
+`pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm build` do what they say. `cargo test` in `contracts` tests the contracts.
 
-## Scripts
+To put it online for other people, read [Running your own](docs/running-your-own.md). It fits in Cloudflare's free plan.
 
-- `pnpm dev` starts the website and the server.
-- `pnpm test` runs the tests.
-- `pnpm typecheck` checks the types.
-- `pnpm lint` checks the style.
-- `pnpm build` builds everything.
+## What is in here
 
-## Running it for other people
+| Folder | |
+| :--- | :--- |
+| [`contracts/whisper`](contracts/whisper) | Holds a buyer's money until the right key arrives. Rust, Soroban |
+| [`contracts/passkey-account`](contracts/passkey-account) | Everyone's account. It accepts passkeys and the 12 words. Rust, Soroban |
+| [`packages/whisper`](packages/whisper) | The lock, in the browser |
+| [`packages/signers`](packages/signers) | Passkeys and signatures |
+| [`packages/shared`](packages/shared) | Prices and limits |
+| [`apps/web`](apps/web) | The website. React, three.js, Vite |
+| [`apps/api`](apps/api) | The server. Hono, Drizzle and one Cloudflare Durable Object |
 
-Testnet only for now. Nobody outside the project has reviewed the contracts.
+## License
 
-It runs on a free Cloudflare account. The website is a Pages project. The server is a Worker with one Durable Object, which holds the database. Visitors reach it only through the website, at `/api`.
+[Apache 2.0](LICENSE). The handwriting fonts have [their own licenses](apps/web/src/notes/fonts/LICENSE.txt).
 
-```bash
-# 1. Make the wallets, keys and contract. Use the address people will type.
-pnpm --filter @ink402/api set-up production https://your-project.pages.dev
-
-# 2. Upload the server, then its keys
-cd apps/api
-pnpm ship --secrets-file ~/.ink402-secrets/production.env
-
-# 3. Build and upload the website
-cd ../web
-pnpm build
-pnpm ship
-```
-
-`set-up production` writes the contract's address to `apps/web/.env.production`. It is part of the page and isn't a secret, so commit it. Without it, the page doesn't build.
-
-Things to know:
-
-- **Passkeys belong to the address.** If the site moves to another domain, existing passkeys stop working there. The 12 words still work.
-- **Stellar wipes its test network about four times a year.** All wallets, notes and money are gone then. Then delete the old server and its database with `wrangler delete` in `apps/api`, delete `production.env`, and run every step again.
-- **The free plan has daily limits.** It takes 100,000 requests a day from everyone together. An open page with a wallet makes about 700 an hour, so that is about 140 hours of open pages a day. After that the site stops until midnight UTC. It doesn't cost anything.
-- **Limits per visitor and hour:** 10 new wallets, 20 notes and 60 purchases. For everyone together it is 300, 500 and 1,000. They protect the wallet that pays the network fees.
-
-### Feedback
-
-Visitors can write to you on the feedback page. Nothing tells you that something came in. The server deletes messages after 90 days.
-
-```bash
-pnpm --filter @ink402/api inbox production
-pnpm --filter @ink402/api inbox production delete NUMBER
-```
-
-Nobody checks the notes. If you ever want one gone, this hides it and stops its sale. People who already bought it keep it. The ID is in the note's address.
-
-```bash
-pnpm --filter @ink402/api inbox production take-down NOTE_ID
-```
-
-### The server's wallets
-
-`set-up` creates two wallets.
-
-- The **relayer** pays the network fees, so users don't need XLM. The server needs its key to do that. Eight more accounts, worked out from the same key, take turns so that several people can pay at once.
-- The **treasury** receives the network fees that authors and buyers pay. The server only knows its address. Its key stays on your computer, in `production.treasury-key`. Never upload it.
-
-Back up `~/.ink402-secrets`. Without it, nobody can get at the treasury's money.
+Made by [syntaxval](https://github.com/syntaxval).
