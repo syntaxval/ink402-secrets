@@ -1,0 +1,21 @@
+apps/web/src/components/notes/about/about.css
+  s_18af36afbb9b32::t_957426e3504c37 201
+apps/web/src/components/notes/about/diagrams.tsx
+  s_18af36afbb9b32::t_6d49e7f5a301cd 71-83,86-94,311-315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "086643f986efb653d4fc10cb764a2aceb619ac01",
+  "prompts": {},
+  "sessions": {
+    "s_18af36afbb9b32": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8063de19-a23e-4a84-8ad6-3f33acae64cd",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
