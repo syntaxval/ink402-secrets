@@ -2,7 +2,7 @@
   <a href="https://ink402.pages.dev"><img src="docs/images/banner.webp" alt="Sell a secret I can't read. Four folded paper notes, each sealed with an ink mark." width="100%"></a>
 </p>
 
-<h1 align="center">ink402</h1>
+<h1 align="center">ink402 secrets</h1>
 
 <p align="center">
   Sell a secret on a folded paper note. Strangers pay a few cents to open it.<br>
@@ -145,6 +145,10 @@ To put it online for other people, read [Running your own](docs/running-your-own
 | [`packages/shared`](packages/shared)                     | Prices and limits                                                       |
 | [`apps/web`](apps/web)                                   | The website. React, three.js, Vite                                      |
 | [`apps/api`](apps/api)                                   | The server. Hono, Drizzle and one Cloudflare Durable Object             |
+
+## Where it comes from
+
+This started as a copy of ink402, my marketplace for selling pictures, music and video on Stellar. That project isn't public yet. The history here shows how one became the other. The tag [`media-platform-final`](https://github.com/syntaxval/ink402-secrets/tree/media-platform-final) is the last commit they share, and [this comparison](https://github.com/syntaxval/ink402-secrets/compare/media-platform-final...main) shows everything that changed since.
 
 ## License
 
