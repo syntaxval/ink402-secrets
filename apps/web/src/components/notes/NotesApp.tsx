@@ -5,6 +5,7 @@ import { useAnswers } from "../../lib/use-answers.js";
 import { fetchBalance } from "../../lib/wallet-api.js";
 import { createPerson, forgetOldWallets, savedWallet } from "../../lib/whisper-wallet.js";
 import { forgetPhotos } from "../../notes/photos.js";
+import { AboutScreen } from "./about/AboutScreen.js";
 import { FeedbackScreen } from "./FeedbackScreen.js";
 import { FoldScreen } from "./FoldScreen.js";
 import { InkMark } from "./InkMark.js";
@@ -104,7 +105,9 @@ export default function NotesApp() {
     route.name === "note" && !opened && (list.isPending || (person !== null && own.isPending));
   const isOnStage = opened !== undefined || isFolding;
   const stage = useStage(isOnStage);
-  useScrollMemory(route.name === "" ? "wall" : `${route.name}/${route.id}`);
+  useScrollMemory(
+    route.name === "" ? "wall" : route.name === "about" ? "about" : `${route.name}/${route.id}`,
+  );
   useEscape(isOnStage);
 
   const dialog = need && (
@@ -211,6 +214,8 @@ export default function NotesApp() {
               error={own.error}
               onNeedWallet={() => setNeed({ purpose: null, agreed: null })}
             />
+          ) : route.name === "about" ? (
+            <AboutScreen part={route.id} />
           ) : route.name === "feedback" ? (
             <FeedbackScreen />
           ) : route.name === "you" ? (
@@ -242,6 +247,9 @@ export default function NotesApp() {
                 syntaxval
               </a>
             </p>
+            <a href="#/about" aria-current={route.name === "about" ? "page" : undefined}>
+              What is this?
+            </a>
             <a href="#/feedback" aria-current={route.name === "feedback" ? "page" : undefined}>
               Feedback
             </a>
@@ -269,7 +277,10 @@ function Wall({
         <h1>Secrets, passed on by the people who know them.</h1>
         <p>
           Pay a little and someone who knows hands you the note. Nobody else can open it, not even
-          the person who made this site. For now, all money here is test money.
+          the person who made this site. For now, all money here is test money.{" "}
+          <a className="link" href="#/about">
+            What is this?
+          </a>
         </p>
         {error && <p role="alert">{error.message}</p>}
         {secrets?.length === 0 && <p>There is nothing new to read right now. Share one.</p>}

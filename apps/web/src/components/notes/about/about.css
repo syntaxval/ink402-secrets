@@ -1,0 +1,564 @@
+.about {
+  > section,
+  .about-top {
+    padding-inline: max(var(--side), calc((100% - 1160px) / 2));
+  }
+  h2 {
+    font-size: clamp(28px, 3.4vw, 40px);
+    line-height: 1.08;
+  }
+
+  .about-top {
+    display: grid;
+    grid-template-columns: 6fr 5fr;
+    align-items: center;
+    gap: 40px 72px;
+    padding-block: 56px 88px;
+  }
+  .about-top > div:first-child {
+    display: grid;
+    justify-items: start;
+    gap: 22px;
+  }
+  h1 {
+    font-size: clamp(44px, 7vw, 88px);
+    line-height: 1;
+  }
+  .about-top p {
+    max-width: 27em;
+    font-size: 21px;
+    line-height: 1.45;
+  }
+  .about-top p + p {
+    color: var(--soft);
+  }
+  .about-top .pill {
+    margin-top: 10px;
+  }
+  .about-note {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 5 / 6;
+  }
+  .about-note img {
+    max-width: 100%;
+    max-height: 100%;
+    animation: notes-ease 0.8s cubic-bezier(0.3, 0, 0.2, 1) both;
+  }
+
+  /* The colour of the table under a banknote note. */
+  .about-questions {
+    padding-block: 88px 96px;
+    background: #4c6f62;
+    color: #fff;
+  }
+  .about-questions ul {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 44px 72px;
+    margin-top: 48px;
+  }
+  .about-questions li {
+    font-size: clamp(21px, 2.1vw, 27px);
+    line-height: 1.32;
+    letter-spacing: -0.02em;
+    text-wrap: pretty;
+  }
+
+  .about-part {
+    display: grid;
+    grid-template-columns: 4fr 7fr;
+    gap: 28px 72px;
+    padding-top: 96px;
+    font-size: 20px;
+    line-height: 1.5;
+  }
+  .about-part:has(+ .advanced) {
+    padding-bottom: 112px;
+  }
+  .about-part > :not(h2) {
+    max-width: 34em;
+  }
+  .about-steps {
+    display: grid;
+    gap: 28px;
+    margin-bottom: 36px;
+    counter-reset: step;
+  }
+  .about-steps li {
+    display: grid;
+    grid-template-columns: 56px 1fr;
+    align-items: baseline;
+    counter-increment: step;
+  }
+  .about-steps li::before {
+    color: #4c6f62;
+    font-size: 40px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.04em;
+    content: counter(step);
+  }
+  .about-print {
+    display: grid;
+    gap: 18px;
+  }
+
+  /* The paper, silver and gold of the night and gold leaf notes. */
+  .advanced {
+    --paper: #141d3a;
+    --raised: #1f2a4d;
+    --line: #3a4670;
+    --silver: #dfe5ee;
+    --dim: #a9b4cc;
+    --gold: #ecc67c;
+    --blue: #8fb6ff;
+    padding-block: 112px 120px;
+    background: var(--paper);
+    color: var(--silver);
+    scroll-margin-top: 64px;
+  }
+  .advanced > header {
+    display: grid;
+    gap: 24px;
+  }
+  .advanced h2 {
+    color: #fff;
+    font-size: clamp(44px, 7vw, 88px);
+    line-height: 1;
+  }
+  .advanced > header p {
+    max-width: 32em;
+    font-size: 21px;
+    line-height: 1.45;
+  }
+  .advanced > section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    margin-top: 112px;
+  }
+  .advanced h3 {
+    max-width: 22em;
+    color: #fff;
+    font-size: clamp(26px, 3vw, 36px);
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+  .advanced h4 {
+    color: #fff;
+    font-weight: 600;
+  }
+  .advanced > section > p {
+    max-width: 40em;
+    font-size: 18px;
+    line-height: 1.55;
+  }
+  .advanced a.link {
+    color: #fff;
+  }
+  .advanced [role="alert"] {
+    color: #ffb4a8;
+  }
+  code {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.9em;
+    letter-spacing: 0;
+  }
+
+  .diagram {
+    margin-block: 24px;
+  }
+  .diagram svg {
+    width: 100%;
+    overflow: visible;
+    fill: var(--silver);
+    font-size: 14px;
+  }
+  .diagram .tall {
+    display: none;
+    max-width: 440px;
+    margin-inline: auto;
+  }
+  .box {
+    fill: var(--raised);
+    stroke: var(--line);
+  }
+  .name {
+    fill: #fff;
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .made {
+    fill: var(--dim);
+  }
+  .does {
+    font-size: 16px;
+  }
+  .label {
+    stroke: var(--paper);
+    stroke-width: 6px;
+    stroke-linejoin: round;
+    paint-order: stroke;
+  }
+  .arrow {
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .arrow path:first-child {
+    stroke-dasharray: 6 6;
+    animation: about-flow 1.1s linear infinite;
+  }
+  [data-kind] {
+    --kind: var(--dim);
+    stroke: var(--kind);
+  }
+  [data-kind="secret"] {
+    --kind: var(--blue);
+  }
+  [data-kind="money"] {
+    --kind: var(--gold);
+  }
+  .lane {
+    stroke: var(--line);
+    stroke-width: 1.5;
+  }
+  .rule {
+    stroke: var(--line);
+  }
+  .lane-name,
+  .phase {
+    fill: #fff;
+    font-weight: 600;
+  }
+  .phase {
+    stroke: var(--paper);
+    stroke-width: 6px;
+    paint-order: stroke;
+  }
+  .diagram figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 26px;
+    margin-top: 26px;
+    color: var(--dim);
+    font-size: 15px;
+  }
+  .diagram figcaption span::before {
+    display: inline-block;
+    width: 20px;
+    height: 3px;
+    margin-right: 9px;
+    border-radius: 2px;
+    background: var(--kind);
+    vertical-align: 4px;
+    content: "";
+  }
+
+  table {
+    width: 100%;
+    margin-block: 16px;
+    border-collapse: collapse;
+    text-align: left;
+  }
+  :is(th, td) {
+    padding: 15px 20px 15px 0;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  th {
+    color: #fff;
+    font-weight: 600;
+  }
+  td[data-never] {
+    color: var(--dim);
+  }
+
+  .formulas {
+    display: grid;
+    margin-block: 8px 16px;
+  }
+  .formulas li {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 5fr) minmax(0, 6fr);
+    align-items: baseline;
+    gap: 8px 28px;
+    padding: 20px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .formula {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 30px;
+    color: var(--gold);
+    font-family: "EB Garamond", Georgia, serif;
+    font-size: 25px;
+    font-style: italic;
+    letter-spacing: 0;
+  }
+
+  .try {
+    display: grid;
+    gap: 14px;
+    padding: 32px;
+    border-radius: 22px;
+    background: var(--raised);
+  }
+  .try form {
+    display: flex;
+    gap: 14px;
+    margin-top: 8px;
+  }
+  .try input {
+    flex: 1;
+    min-width: 0;
+    height: 48px;
+    padding: 0 18px;
+    border: 1px solid #6b7aa8;
+    border-radius: 24px;
+    background: var(--paper);
+    color: #fff;
+  }
+  .try dl {
+    display: grid;
+    gap: 20px;
+    padding-top: 20px;
+  }
+  .try dl > div {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 4px 24px;
+  }
+  .try dt {
+    color: #fff;
+  }
+  .try small {
+    display: block;
+    color: var(--dim);
+    font-size: 14px;
+  }
+  .try dd {
+    overflow-wrap: anywhere;
+  }
+  .try code {
+    color: var(--blue);
+  }
+  .handwritten {
+    color: var(--gold);
+    font-family: "Nothing You Could Do", cursive;
+    font-size: 21px;
+  }
+
+  .chain {
+    margin-block: 16px;
+  }
+  .chain > div {
+    position: relative;
+    height: 380px;
+  }
+  .chain svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .chain path {
+    fill: none;
+    stroke: var(--blue);
+    stroke-width: 2;
+    stroke-dasharray: 6 6;
+    vector-effect: non-scaling-stroke;
+    animation: about-flow 1.1s linear infinite;
+  }
+  .chain span {
+    position: absolute;
+    display: grid;
+    justify-items: center;
+    width: 116px;
+    height: 116px;
+    padding-top: 6px;
+    border-radius: 50%;
+    background: var(--paper);
+    font-size: 15px;
+    transform: translate(-50%, -50%);
+  }
+  .chain canvas {
+    width: 84px;
+    color: #fff;
+  }
+  .chain figcaption {
+    max-width: 40em;
+    margin-top: 20px;
+    color: var(--dim);
+  }
+
+  .tree {
+    margin-block: 16px;
+  }
+  .tree p {
+    padding: 13px 20px;
+    border-radius: 14px;
+    background: var(--raised);
+  }
+  .tree b {
+    margin-right: 8px;
+    color: var(--gold);
+    font-weight: 600;
+  }
+  .tree li {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+  }
+  .tree ul {
+    margin-left: 26px;
+  }
+  .tree ul li {
+    padding: 14px 0 0 34px;
+  }
+  /* The branch to each key, and the stem down to the next one. */
+  .tree ul li::before {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 26px;
+    height: 39px;
+    border: solid var(--line);
+    border-width: 0 0 2px 2px;
+    border-bottom-left-radius: 12px;
+    content: "";
+  }
+  .tree ul li:not(:last-child)::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-left: 2px solid var(--line);
+    content: "";
+  }
+
+  .cheats {
+    margin-top: 8px;
+  }
+  .cheats > div {
+    display: grid;
+    grid-template-columns: 4fr 7fr;
+    gap: 6px 40px;
+    padding: 20px 0;
+    border-top: 1px solid var(--line);
+  }
+  .cheats dt {
+    color: #fff;
+    font-weight: 600;
+  }
+  .limits {
+    display: grid;
+    gap: 14px;
+    max-width: 40em;
+    padding-left: 1.1em;
+    list-style: disc;
+    font-size: 18px;
+  }
+}
+
+@keyframes about-flow {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+
+@media (max-width: 760px) {
+  .about {
+    .about-top,
+    .about-part,
+    .about-questions ul {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .about-top {
+      padding-block: 32px 56px;
+    }
+    .about-top p {
+      font-size: 19px;
+    }
+    .about-note {
+      aspect-ratio: 1;
+    }
+    .about-questions {
+      padding-block: 60px 64px;
+    }
+    .about-questions ul {
+      gap: 26px;
+      margin-top: 30px;
+    }
+    .about-part {
+      padding-top: 64px;
+      font-size: 18px;
+    }
+    .about-part:has(+ .advanced) {
+      padding-bottom: 72px;
+    }
+    .about-steps li {
+      grid-template-columns: 42px 1fr;
+    }
+    .advanced {
+      padding-block: 72px 80px;
+      scroll-margin-top: 58px;
+    }
+    .advanced > section {
+      margin-top: 76px;
+    }
+    .diagram .wide {
+      display: none;
+    }
+    .diagram .tall {
+      display: block;
+    }
+    table {
+      font-size: 14px;
+      line-height: 1.35;
+    }
+    :is(th, td) {
+      padding: 12px 10px 12px 0;
+    }
+    .formulas li,
+    .cheats > div,
+    .try dl > div {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .try {
+      padding: 24px 20px;
+    }
+    .try form {
+      flex-direction: column;
+    }
+    .try input {
+      flex: none;
+    }
+    .chain > div {
+      height: 300px;
+    }
+    .chain span {
+      width: 66px;
+      height: 74px;
+      padding-top: 2px;
+      font-size: 13px;
+    }
+    .chain canvas {
+      width: 50px;
+    }
+    .tree ul {
+      margin-left: 12px;
+    }
+    .tree ul li {
+      padding-left: 24px;
+    }
+    .tree ul li::before {
+      width: 20px;
+    }
+  }
+}

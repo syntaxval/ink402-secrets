@@ -9,7 +9,8 @@ import { whisperStorage } from "./whisper-storage.js";
 const STORAGE_KEY = "ink402_wallet";
 
 /** Built into the page, so that a dishonest server can't name a contract that keeps the money. */
-const TRUSTED_CONTRACT = (import.meta.env.VITE_INK402_CONTRACT as string | undefined) ?? null;
+export const TRUSTED_CONTRACT =
+  (import.meta.env.VITE_INK402_CONTRACT as string | undefined) ?? null;
 
 /** What this browser keeps. The 12 words themselves are never saved. */
 export interface WhisperWallet {

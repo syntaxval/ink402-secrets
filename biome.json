@@ -29,7 +29,7 @@
   },
   "overrides": [
     {
-      "includes": ["apps/web/src/components/notes/notes.css"],
+      "includes": ["apps/web/src/components/notes/**/*.css"],
       "linter": {
         "rules": {
           "complexity": {
