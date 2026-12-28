@@ -88,13 +88,13 @@ sequenceDiagram
 
 The key to a secret is a BLS signature, and the buyer gets it as a [verifiably encrypted signature](https://crypto.stanford.edu/~dabo/abstracts/aggreg.html) on the curve BLS12-381.
 
-| Step | | |
-| :--- | :--- | :--- |
-| The author locks | `V = s·G2` and `K = s·H(id)` | V goes on Stellar. K stays in the browser. |
-| The buyer asks | `B = b·G2` and `W = b·G1` | The price goes into the contract. |
-| Someone who knows wraps | `P = K + r·W` and `R = r·G1` | Only the buyer can undo this. |
-| The contract checks | `e(P, G2) = e(H(id), V) · e(R, B)` | True only if K is inside P. |
-| The buyer unwraps | `K = P - b·R` | Now they can pass it on too. |
+| Step                    |                                    |                                            |
+| :---------------------- | :--------------------------------- | :----------------------------------------- |
+| The author locks        | `V = s·G2` and `K = s·H(id)`       | V goes on Stellar. K stays in the browser. |
+| The buyer asks          | `B = b·G2` and `W = b·G1`          | The price goes into the contract.          |
+| Someone who knows wraps | `P = K + r·W` and `R = r·G1`       | Only the buyer can undo this.              |
+| The contract checks     | `e(P, G2) = e(H(id), V) · e(R, B)` | True only if K is inside P.                |
+| The buyer unwraps       | `K = P - b·R`                      | Now they can pass it on too.               |
 
 You can run this on a secret of your own [on the site](https://ink402.pages.dev/#/about/advanced):
 
@@ -104,13 +104,13 @@ You can run this on a secret of your own [on the site](https://ink402.pages.dev/
 
 ### If the server cheats
 
-| The server | What happens |
-| :--- | :--- |
-| invents a buyer | The seller's browser looks for the payment on Stellar and doesn't answer. |
-| shows a wrong price or another text | The buyer's browser compares both with Stellar and doesn't pay. |
-| keeps a wrapped key for itself | It can read that one secret. The seller's browser notices and stops answering. |
-| hands out an account that it can open too | The browser checks the account's code and keys on Stellar and refuses it. |
-| sends a changed website | **This works.** You have to trust the page you load, or run your own. |
+| The server                                | What happens                                                                   |
+| :---------------------------------------- | :----------------------------------------------------------------------------- |
+| invents a buyer                           | The seller's browser looks for the payment on Stellar and doesn't answer.      |
+| shows a wrong price or another text       | The buyer's browser compares both with Stellar and doesn't pay.                |
+| keeps a wrapped key for itself            | It can read that one secret. The seller's browser notices and stops answering. |
+| hands out an account that it can open too | The browser checks the account's code and keys on Stellar and refuses it.      |
+| sends a changed website                   | **This works.** You have to trust the page you load, or run your own.          |
 
 A script tries the first four on the test network. [The lock's own page](docs/whisper-lock.md) has the full list, the costs and what is still unsolved.
 
@@ -136,15 +136,15 @@ To put it online for other people, read [Running your own](docs/running-your-own
 
 ## What is in here
 
-| Folder | |
-| :--- | :--- |
-| [`contracts/whisper`](contracts/whisper) | Holds a buyer's money until the right key arrives. Rust, Soroban |
+| Folder                                                   |                                                                         |
+| :------------------------------------------------------- | :---------------------------------------------------------------------- |
+| [`contracts/whisper`](contracts/whisper)                 | Holds a buyer's money until the right key arrives. Rust, Soroban        |
 | [`contracts/passkey-account`](contracts/passkey-account) | Everyone's account. It accepts passkeys and the 12 words. Rust, Soroban |
-| [`packages/whisper`](packages/whisper) | The lock, in the browser |
-| [`packages/signers`](packages/signers) | Passkeys and signatures |
-| [`packages/shared`](packages/shared) | Prices and limits |
-| [`apps/web`](apps/web) | The website. React, three.js, Vite |
-| [`apps/api`](apps/api) | The server. Hono, Drizzle and one Cloudflare Durable Object |
+| [`packages/whisper`](packages/whisper)                   | The lock, in the browser                                                |
+| [`packages/signers`](packages/signers)                   | Passkeys and signatures                                                 |
+| [`packages/shared`](packages/shared)                     | Prices and limits                                                       |
+| [`apps/web`](apps/web)                                   | The website. React, three.js, Vite                                      |
+| [`apps/api`](apps/api)                                   | The server. Hono, Drizzle and one Cloudflare Durable Object             |
 
 ## License
 
