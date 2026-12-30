@@ -1,0 +1,19 @@
+README.md
+  s_de02fe7ec64a0d::t_2f4e789992bce2 151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "38b3aa2a535fe213049c77741de7bb599634b757",
+  "prompts": {},
+  "sessions": {
+    "s_de02fe7ec64a0d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_de02fe7ec64a0d",
+        "model": "unknown"
+      },
+      "human_author": "syntaxval <29269124+syntaxval@users.noreply.github.com>"
+    }
+  }
+}
