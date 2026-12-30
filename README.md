@@ -148,7 +148,7 @@ To put it online for other people, read [Running your own](docs/running-your-own
 
 ## Where it comes from
 
-This started as a copy of ink402, my marketplace for selling pictures, music and video on Stellar. That project isn't public yet. The history here shows how one became the other. The tag [`media-platform-final`](https://github.com/syntaxval/ink402-secrets/tree/media-platform-final) is the last commit they share, and [this comparison](https://github.com/syntaxval/ink402-secrets/compare/media-platform-final...main) shows everything that changed since.
+This started as a copy of [ink402 originals](https://github.com/syntaxval/ink402-originals), my shop for photos, films and recipes on Stellar, where every copy is signed for its buyer. The history here shows how one became the other. The tag [`media-platform-final`](https://github.com/syntaxval/ink402-secrets/tree/media-platform-final) is the last commit they share, and [this comparison](https://github.com/syntaxval/ink402-secrets/compare/media-platform-final...main) shows everything that changed since.
 
 ## License
 
